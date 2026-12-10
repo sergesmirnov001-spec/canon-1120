@@ -124,7 +124,7 @@ Start-Service Spooler
 
 ## 3. Quick install
 
-1. Download Release `v0.5.1` or build the project. A single
+1. Download Release `v0.6.0` or build the project. A single
    `capt_ipp_server.exe` is enough: the worker and install/uninstall scripts
    are embedded.
 2. Run it as Administrator:
@@ -348,7 +348,7 @@ Causes and fixes:
 1. **Service is not running** — `Get-Service CanonCAPTIPP`, `Start-Service`.
 2. **Port is not listening** — `Get-NetTCPConnection -LocalPort 20631`.
 3. **Empty `printer-uuid`** — an old exe is installed. Rebuild/download
-   `v0.5.1`, where initialization also runs in service mode.
+   `v0.6.0`, where initialization also runs in service mode.
 4. **Stale URL/port** — remove the old queue and WSD port:
    ```powershell
    Get-Printer | Where-Object { $_.Name -like 'Canon-1120*' } | Remove-Printer -Confirm:$false
@@ -419,7 +419,7 @@ new URL.
 ### 8.6. Printer outputs a black page
 
 The server requests only `sgray_8` (8-bit). If a black page still appears,
-make sure `v0.5.1` is installed and remove the old queue: it may have been
+make sure `v0.6.0` is installed and remove the old queue: it may have been
 created when the server advertised `black_1`.
 
 ### 8.7. A job disappeared after a service restart

@@ -162,7 +162,7 @@ cmake --build build --config Release
 
 Output: `build\Release\capt_ipp_server.exe` (worker embedded).
 
-Source: `canon-1120-v0.5.1-source.zip` in the Release — all code, CMake,
+Source: `canon-1120-v0.6.0-source.zip` in the Release — all code, CMake,
 libcapt and documentation.
 
 ## Limitations

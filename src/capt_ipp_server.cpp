@@ -49,7 +49,7 @@ using Clock = std::chrono::steady_clock;
 // Globals
 // ---------------------------------------------------------------------------
 
-static constexpr const char* kVersion = "0.5.1";
+static constexpr const char* kVersion = "0.6.0";
 
 static std::atomic<bool> g_stop{false};
 static std::atomic<int> g_nextJob{1};
