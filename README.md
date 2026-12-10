@@ -59,14 +59,6 @@ user-mode application. WHQL/driver attestation is not required here. Only a
 normal **Authenticode signature** is needed if you want to remove
 "Unknown publisher" from UAC.
 
-### Why the test page lists PDFRenderFilter.dll and MSIPP-manifest
-
-These are files of the **Microsoft IPP Class Driver**, not files of this
-project. Windows prints them on the standard test page as a list of driver
-files. `PDFRenderFilter.dll`, `MSIPP-manifest.ini`,
-`MSIPP-pipelineconfig.xml` and `MSIPP.xml` are signed by Microsoft and live in
-`DriverStore`. Our exe is not in that list because it is not a driver.
-
 ## Features
 
 - IPP 1.1/2.0: `Print-Job`, `Validate-Job`, `Create-Job` +
