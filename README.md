@@ -1,7 +1,7 @@
 # Canon LBP-1120 — Windows 11 x64
 
 Локальный IPP-мост для Canon **LBP-1120** (CAPT v1). Без TheLane, без
-INF-драйвера и без kernel-mode кода.
+собственного INF-драйвера и без kernel-mode кода.
 
 ```
 Application
@@ -12,6 +12,61 @@ Application
   -> CAPT v1 -> usbprint.sys
   -> Canon LBP-1120 (USB)
 ```
+
+## Как это работает (простыми словами)
+
+**Наша программа — не драйвер.** Драйвер в этой схеме уже есть — встроенный в
+Windows `Microsoft IPP Class Driver`. Наша программа изображает IPP-принтер,
+с которым этот драйвер общается по localhost.
+
+### Аналогия
+
+- **`Microsoft IPP Class Driver`** — переводчик внутри Windows. Он превращает
+  документ в PWG Raster («картинки» страниц) и думает, что отправляет их
+  сетевому принтеру.
+- **`capt_ipp_server.exe`** — «принтер» на другом конце провода. Принимает
+  PWG, складывает задания в очередь и отвечает драйверу на языке IPP.
+- **`capt_pwg_worker.exe`** — второй переводчик. Переводит PWG в **CAPT v1** —
+  родной язык Canon LBP-1120.
+- **`usbprint.sys`** — курьер USB. Это драйвер Microsoft, который передаёт
+  готовые байты в принтер.
+
+### Что происходит при печати
+
+1. Приложение отправляет документ в очередь `Canon LBP-1120`.
+2. Спулер Windows и `Microsoft IPP Class Driver` рисуют страницы в PWG Raster.
+3. WSD/IPP-порт отправляет HTTP-запрос на `127.0.0.1:20631`.
+4. `capt_ipp_server.exe` принимает задание, сохраняет PWG и ставит его в очередь.
+5. `capt_pwg_worker.exe` декодирует PWG → 1-bit → SCoA → CAPT v1.
+6. `usbprint.sys` передаёт CAPT-команды по USB в LBP-1120.
+7. Сервер сообщает Windows `job-state=completed`, когда страница реально ушла.
+
+### Кто за что отвечает
+
+| Компонент | Это драйвер? | Кто делает |
+|---|---|---|
+| `Microsoft IPP Class Driver` | Да, printer driver | Microsoft, встроен в Windows |
+| WSD/IPP Port Monitor | Да, port monitor | Microsoft, встроен в Windows |
+| `usbprint.sys` | Да, kernel driver | Microsoft, встроен в Windows |
+| `capt_ipp_server.exe` | Нет, user-mode служба | Мы |
+| `capt_pwg_worker.exe` | Нет, user-mode worker | Мы |
+| `libcapt` | Нет, библиотека | libcapt |
+
+### Почему не нужна подпись драйвера
+
+Мы не устанавливаем kernel-драйвер и не подменяем Canon-драйвер. Очередь
+использует **встроенный драйвер Microsoft**, а наша программа — обычное
+пользовательское приложение. Поэтому здесь не нужна WHQL/аттестация драйвера.
+Нужна только обычная **Authenticode-подпись приложения**, если хочется убрать
+«Неизвестный издатель» в UAC.
+
+### Почему тестовая страница перечисляет PDFRenderFilter.dll и MSIPP-manifest
+
+Это файлы **Microsoft IPP Class Driver**, а не нашей программы. Windows
+показывает их в стандартной тестовой странице как список файлов драйвера.
+`PDFRenderFilter.dll`, `MSIPP-manifest.ini`, `MSIPP-pipelineconfig.xml`,
+`MSIPP.xml` подписаны Microsoft и лежат в `DriverStore`. Наш exe в этот список
+не входит, потому что он не драйвер.
 
 ## Возможности
 
@@ -127,7 +182,13 @@ libcapt и документация.
 ## English (short)
 
 Local IPP bridge for Canon **LBP-1120** on Windows 11 x64. No TheLane, no
-INF driver, no kernel-mode code.
+custom INF driver, no kernel-mode code.
+
+Windows' inbox **Microsoft IPP Class Driver** is the actual printer driver. It
+renders pages to PWG Raster and sends IPP to `127.0.0.1:20631`; our service acts
+as the IPP printer, and the embedded worker translates PWG to CAPT v1 over
+USBPRINT (`usbprint.sys`). The program is a user-mode print service, not a
+driver.
 
 ```powershell
 .\capt_ipp_server.exe --install
