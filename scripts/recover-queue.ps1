@@ -1,6 +1,6 @@
 # Requires an elevated PowerShell.
-# Restores the service's required queue through the offline IPP endpoint,
-# installs the libcapt worker, starts the service, and creates a visible
+# Restores the service's required queue through the SCM-started offline mode,
+# installs the libcapt worker, starts the native service, and creates a visible
 # combined-name queue LBP-810-1120 on the same WSD port.
 param(
     [string]$WorkerPath = (Join-Path $PSScriptRoot '..\build\Release\capt_pwg_worker.exe'),
@@ -11,8 +11,22 @@ param(
 $ErrorActionPreference = 'Stop'
 $bin = Split-Path $ServicePath -Parent
 $worker = Join-Path $bin 'capt_usb_worker.exe'
+$serviceName = 'CanonCAPTDriver'
 
-Stop-Service CanonCAPTDriver -Force -ErrorAction SilentlyContinue
+function Set-ServicePath([string]$path) {
+    $cim = Get-CimInstance Win32_Service -Filter "Name='$serviceName'"
+    $r = Invoke-CimMethod -InputObject $cim -MethodName Change -Arguments @{ PathName = $path }
+    if ($r.ReturnValue -ne 0) { throw "ChangeServiceConfig failed: $($r.ReturnValue)" }
+}
+
+function Get-LatestHostLog {
+    $d = Get-ChildItem 'C:\ProgramData\CanonCAPTDriver\acceptance' -Directory -Filter 'run-*' -Force -ErrorAction SilentlyContinue |
+        Sort-Object LastWriteTime -Descending | Select-Object -First 1
+    if ($d) { return (Get-Content (Join-Path $d.FullName 'host.log') -Encoding UTF8 -ErrorAction SilentlyContinue) -join "`n" }
+    return '(no host.log)'
+}
+
+Stop-Service $serviceName -Force -ErrorAction SilentlyContinue
 Start-Sleep -Seconds 2
 
 if (Test-Path $OriginalServiceBackup) {
@@ -27,12 +41,20 @@ foreach ($name in @('Canon LBP-1120', 'LBP-810-1120', 'LBP-810/1120', 'Canon LBP
     if ($printer) { Remove-Printer -Name $name -Confirm:$false -ErrorAction SilentlyContinue }
 }
 
-$offline = Start-Process -FilePath $ServicePath -ArgumentList '--cpp-offline-acceptance' -PassThru -WindowStyle Hidden
-Start-Sleep -Seconds 3
+# Start the service in offline mode through the SCM. The binary refuses to run
+# as a plain console process; the installer also used SCM offline mode.
+Set-ServicePath ('"' + $ServicePath + '" --cpp-offline-acceptance')
+try {
+    Start-Service $serviceName
+} catch {
+    throw "Cannot start offline service: $($_.Exception.Message). Host log: $(Get-LatestHostLog)"
+}
+Start-Sleep -Seconds 4
 
 if (-not (Get-NetTCPConnection -LocalPort 18631 -State Listen -ErrorAction SilentlyContinue)) {
-    if (-not $offline.HasExited) { Stop-Process -Id $offline.Id -Force }
-    throw 'Offline IPP endpoint did not start on 127.0.0.1:18631.'
+    $log = Get-LatestHostLog
+    Stop-Service $serviceName -Force -ErrorAction SilentlyContinue
+    throw "Offline IPP endpoint did not start. Host log: $log"
 }
 
 try {
@@ -55,13 +77,15 @@ if (-not (Get-Printer -Name 'Canon LBP-810' -ErrorAction SilentlyContinue)) {
         -Location 'Local USB via CAPT (CanonCAPT_LBP810; IPP 127.0.0.1:18631)'
 }
 
-if (-not $offline.HasExited) { Stop-Process -Id $offline.Id -Force }
-Start-Sleep -Seconds 1
+Stop-Service $serviceName -Force
+Start-Sleep -Seconds 2
 
 if (!(Test-Path $WorkerPath)) { throw "Worker not found: $WorkerPath" }
 Copy-Item $WorkerPath $worker -Force
 
-Start-Service CanonCAPTDriver
+Set-ServicePath ('"' + $ServicePath + '" --cpp-native-acceptance')
+Set-Service $serviceName -StartupType Automatic
+Start-Service $serviceName
 Start-Sleep -Seconds 3
 
 $base = Get-Printer -Name 'Canon LBP-810' -ErrorAction SilentlyContinue
@@ -79,6 +103,7 @@ if ($base) {
     }
 }
 
+Get-Service $serviceName | Format-List Name, DisplayName, Status, StartType
 Get-Printer -ErrorAction SilentlyContinue |
     Select-Object Name, DriverName, PortName, PrinterStatus |
     Format-Table -AutoSize

@@ -178,3 +178,8 @@ Worker печатает progress/confirm-строки, служба закрыв
 - `capt_usb_worker.patched-orig` — worker с PID 262B (до libcapt).
 - `capt_usb_worker.libcapt-test-backup`.
 - Установщик: `C:\Users\office\Downloads\CanonCAPTDriver-Setup-x64-patched.exe` (локально, не в репозитории).
+
+## 8. Offline mode: только через SCM
+
+Запуск `capt_queue_service.exe --cpp-offline-acceptance` обычным процессом не поднимает listener: бинарник рассчитан на SCM и завершается с service-specific error. Рабочий способ — временно переключить PathName службы на `--cpp-offline-acceptance`, `Start-Service`, создать очередь, остановить службу и вернуть `--cpp-native-acceptance`. Это делает `scripts/recover-queue.ps1`.
+
