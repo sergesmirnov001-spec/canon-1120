@@ -1,4 +1,4 @@
-# Чистая установка v0.2.0 — краткая шпаргалка
+# Чистая установка v0.4.0 — краткая шпаргалка
 
 Актуально для собственной службы `CanonCAPTIPP` (без TheLane).
 Полное руководство: [`ru/INSTALL.md`](ru/INSTALL.md).
@@ -56,4 +56,4 @@ Get-Printer -Name 'Canon LBP-810-1120'
 
 Исторический путь через TheLane 0.0.59 описан в `docs/NOTES.md` и старых
 скриптах `patch-installer-0.0.59.ps1`, `finish-clean-install.ps1`,
-`recover-queue.ps1`, `restore-and-test.ps1`. Для v0.2.0 он не нужен.
+`recover-queue.ps1`, `restore-and-test.ps1`. Для v0.4.0 он не нужен.

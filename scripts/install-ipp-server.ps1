@@ -30,6 +30,7 @@ param(
     [string]$ServerPath = (Join-Path $PSScriptRoot '..\build\Release\capt_ipp_server.exe'),
     [string]$WorkerPath = '',
     [int]$Port = 20631,
+    [switch]$FitPages,
     [switch]$NoTestPage
 )
 
@@ -169,12 +170,18 @@ if ($useExternalWorker) {
     $workerExe = Join-Path $installDir 'capt_pwg_worker.exe'
     $binPath += ' --worker "' + $workerExe + '"'
 }
+if ($FitPages) {
+    $binPath += ' --fit'
+}
 $binPath += ' --workdir "' + $workDir + '"'
 New-Service -Name $serviceName -BinaryPathName $binPath `
     -DisplayName 'Canon CAPT IPP Print Server (LBP-810/1120)' `
     -Description 'Local IPP bridge for Canon LBP-810/1120 CAPT printers' `
     -StartupType Automatic | Out-Null
 Start-Service $serviceName
+
+# Restart the service automatically after a crash.
+& sc.exe failure $serviceName reset= 86400 actions= restart/5000/restart/15000/restart/60000 | Out-Null
 
 if (!(Wait-ListenPort -PortNumber $Port)) {
     throw "IPP server did not listen on 127.0.0.1:$Port"

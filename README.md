@@ -10,6 +10,22 @@ Application -> Windows Spooler -> Microsoft IPP Class Driver
             -> CAPT v1 -> usbprint.sys -> Canon LBP-810/1120
 ```
 
+## Возможности
+
+- IPP 1.1/2.0: `Print-Job`, `Validate-Job`, `Create-Job` +
+  `Send-Document`, `Get-Job-Attributes`, `Get-Jobs`, `Cancel-Job`.
+- Очередь заданий: один USB-принтер — одно задание, задания не
+  перемешиваются.
+- Копии, диапазоны страниц (`page-ranges`) и multi-document jobs.
+- `job-state`, `job-impressions`, `job-impressions-completed`.
+- Durable-журнал: состояние задания переживает перезапуск службы;
+  недопечатанное задание не перепечатывается вслепую.
+- Статус CAPT в `printer-state` / `printer-state-reasons`
+  (`media-empty`, `media-jam`, `door-open`, `offline`).
+- Опция `--fit`: вписывание страницы в printable area LBP-1120.
+- Диагностика: `--status`, `--version`, `--dry-run` у worker,
+  ротация `server.log`, `jobs\job-N.state`.
+
 ## Установка
 
 Один файл — `capt_ipp_server.exe`. Внутри уже есть worker и установщик.
@@ -27,6 +43,14 @@ exe сам запросит UAC, создаст службу `CanonCAPTIPP`, о�
 Get-Service CanonCAPTIPP
 Get-Printer -Name 'Canon LBP-810-1120'
 "hello 810/1120" | Out-Printer -Name 'Canon LBP-810-1120'
+```
+
+Диагностика:
+
+```powershell
+& 'C:\Program Files\CanonCAPTIPP\capt_ipp_server.exe' --status
+& 'C:\Program Files\CanonCAPTIPP\capt_ipp_server.exe' --version
+Get-Content 'C:\ProgramData\CanonCAPTIPP\server.log' -Tail 50
 ```
 
 Лог: `C:\ProgramData\CanonCAPTIPP\server.log`.
@@ -55,7 +79,7 @@ cmake --build build --config Release
 
 Выход: `build\Release\capt_ipp_server.exe` (worker встроен).
 
-Исходники: `canon-810-1120-v0.3.0-source.zip` в Release — весь код, CMake,
+Исходники: `canon-810-1120-v0.4.0-source.zip` в Release — весь код, CMake,
 libcapt и документация.
 
 ## Ограничения

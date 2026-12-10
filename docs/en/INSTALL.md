@@ -64,6 +64,22 @@ The install and uninstall scripts are embedded too. One file,
 service and queue and prints a test page. A separate `capt_pwg_worker.exe` is
 only for development (`--worker`).
 
+### Queue and reliability
+
+- Jobs are printed **one at a time**: one USB printer, one job; outputs never
+  interleave.
+- Copies, `page-ranges` and multi-document jobs (`Create-Job` + multiple
+  `Send-Document`) are supported.
+- Job state is persisted in `C:\ProgramData\CanonCAPTIPP\jobs\job-N.state`.
+  After a service restart, an interrupted `printing` job is marked `aborted`
+  and is **not reprinted blindly**.
+- `printer-state`/`printer-state-reasons` reflect CAPT status:
+  `media-empty`, `media-jam`, `door-open`, `offline`.
+- `--fit` fits the page into the LBP-1120 printable area; without it the
+  original geometry is used.
+- `--status` reads CAPT/USB status, `--version` prints the version, and the
+  worker `--dry-run` validates a PWG without printing.
+
 ### Status
 
 - LBP-1120: physical printing confirmed, including the full IPP path.
@@ -111,7 +127,7 @@ Start-Service Spooler
 
 ## 3. Quick install
 
-1. Download Release `v0.3.0` or build the project. A single
+1. Download Release `v0.4.0` or build the project. A single
    `capt_ipp_server.exe` is enough: the worker and install/uninstall scripts
    are embedded.
 2. Run it as Administrator:
@@ -142,6 +158,15 @@ Uninstall with the same file:
 ```powershell
 .\capt_ipp_server.exe --uninstall
 ```
+
+If documents are clipped at the edges, install with fitting:
+
+```powershell
+.\capt_ipp_server.exe --install --fit
+```
+
+`install-ipp-server.ps1` accepts the same options: `-FitPages`,
+`-NoTestPage`, `-Port`.
 
 The `scripts/install-ipp-server.ps1` and
 `scripts/uninstall-ipp-server.ps1` scripts remain for automation and
@@ -253,6 +278,26 @@ Get-ChildItem 'C:\ProgramData\CanonCAPTIPP' -Filter 'job-*.log' |
 `server.log` contains IPP requests, the extracted worker path, its output and
 `CAPT_WORKER_*` lines.
 
+### 5.5. CAPT status and version
+
+```powershell
+& 'C:\Program Files\CanonCAPTIPP\capt_ipp_server.exe' --status
+& 'C:\Program Files\CanonCAPTIPP\capt_ipp_server.exe' --version
+```
+
+`--status` prints `STATUS basic=... paper=... engine=... ready=...`. The IPP
+`printer-state`/`printer-state-reasons` attributes are updated from it.
+
+### 5.6. Job states
+
+```powershell
+Get-ChildItem 'C:\ProgramData\CanonCAPTIPP\jobs' -Filter '*.state' |
+  Sort-Object LastWriteTime -Descending |
+  Select-Object -First 5
+```
+
+`state=3` queued, `4` printing, `7` canceled, `8` failed, `9` completed.
+
 ---
 
 ## 6. Update
@@ -307,7 +352,7 @@ Causes and fixes:
 1. **Service is not running** — `Get-Service CanonCAPTIPP`, `Start-Service`.
 2. **Port is not listening** — `Get-NetTCPConnection -LocalPort 20631`.
 3. **Empty `printer-uuid`** — an old exe is installed. Rebuild/download
-   `v0.2.0`, where initialization also runs in service mode.
+   `v0.4.0`, where initialization also runs in service mode.
 4. **Stale URL/port** — remove the old queue and WSD port:
    ```powershell
    Get-Printer | Where-Object { $_.Name -like 'Canon LBP-810*' } | Remove-Printer -Confirm:$false
@@ -378,7 +423,7 @@ new URL.
 ### 8.6. Printer outputs a black page
 
 The server requests only `sgray_8` (8-bit). If a black page still appears,
-make sure `v0.2.0` is installed and remove the old queue: it may have been
+make sure `v0.4.0` is installed and remove the old queue: it may have been
 created when the server advertised `black_1`.
 
 ### 8.7. Need TheLane back
@@ -392,6 +437,30 @@ Start-Service CanonCAPTDriver
 Then create the TheLane queue (`Canon LBP-810`) with its installer. Both
 services can run, but they cannot print to the same USB printer at the same
 time: stop our service before using TheLane.
+
+### 8.8. A job disappeared after a service restart
+
+That is expected if the job was `printing`: the outcome is unknown (the page
+may be partial). The server marks it `aborted` and does not reprint it to avoid
+duplicates. Check `C:\ProgramData\CanonCAPTIPP\jobs\job-N.state` and
+`server.log`; resend the job if needed.
+
+### 8.9. `printer-state=5`, reason `media-empty`
+
+This is not a server error: CAPT reports no paper. Load the tray; the worker
+continues by itself if the job timeout allows it (`--job-timeout`, default
+300 s). Otherwise the job becomes `aborted` and must be resent.
+
+### 8.10. Validate a PWG without printing
+
+```powershell
+& 'C:\Program Files\CanonCAPTIPP\capt_ipp_server.exe' --status
+& 'C:\ProgramData\CanonCAPTIPP\capt_pwg_worker_<hash>.exe' `
+  --native-pwg-session-stream .\job.pwg --page-ranges 1-3 --dry-run
+```
+
+`--dry-run` decodes the PWG, applies page ranges and `--fit`, but does not
+open USB.
 
 ---
 
@@ -476,7 +545,7 @@ Supported IPP operations:
 
 The old scripts (`patch-installer-0.0.59.ps1`, `finish-clean-install.ps1`,
 `recover-queue.ps1`, `restore-and-test.ps1`) are kept for history and
-recovery. They are not needed for a clean `v0.2.0` install.
+recovery. They are not needed for a clean `v0.4.0` install.
 
 If you use TheLane:
 

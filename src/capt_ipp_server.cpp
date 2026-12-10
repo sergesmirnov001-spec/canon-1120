@@ -21,17 +21,21 @@
 #include <atomic>
 #include <cctype>
 #include <chrono>
+#include <condition_variable>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <deque>
 #include <filesystem>
 #include <fstream>
 #include <functional>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -45,6 +49,8 @@ using Clock = std::chrono::steady_clock;
 // Globals
 // ---------------------------------------------------------------------------
 
+static constexpr const char* kVersion = "0.4.0";
+
 static std::atomic<bool> g_stop{false};
 static std::atomic<int> g_nextJob{1};
 static uint16_t g_port = 20631;
@@ -53,6 +59,9 @@ static std::wstring g_workerPath;
 static std::wstring g_workDir;
 static Clock::time_point g_startTime = Clock::now();
 static std::string g_uuid;
+static bool g_fitPages = false;
+static bool g_noTestPage = false;
+static int g_jobTimeoutSeconds = 300;
 
 struct JobInfo {
     int id = 0;
@@ -62,13 +71,32 @@ struct JobInfo {
     int copies = 1;
     int pages = 0;
     int sheets = 0;
+    int64_t bytes = 0;
+    bool lastDocument = false;
+    bool enqueued = false;
+    bool cancelRequested = false;
     std::string reasons = "none";
+    std::string pageRanges;
+    std::vector<fs::path> documents;
     std::time_t created = 0;
     std::time_t completed = 0;
 };
 
 static std::mutex g_jobsMutex;
-static std::map<int, JobInfo> g_jobs;
+static std::map<int, std::shared_ptr<JobInfo>> g_jobs;
+static std::condition_variable g_jobStateCv;
+
+static std::mutex g_jobQueueMutex;
+static std::condition_variable g_jobQueueCv;
+static std::deque<int> g_jobQueue;
+static std::atomic<bool> g_jobActive{false};
+static std::atomic<int> g_activeJobId{0};
+static std::atomic<int> g_printerState{3}; // 3 idle, 4 processing, 5 stopped
+static std::mutex g_printerStatusMutex;
+static std::string g_printerReasons = "none";
+static std::mutex g_workerProcessMutex;
+static HANDLE g_workerProcess = nullptr;
+static std::mutex g_usbMutex;
 
 // ---------------------------------------------------------------------------
 // Small helpers
@@ -103,6 +131,18 @@ static std::string lower(std::string s) {
     for (char& c : s) c = static_cast<char>(::tolower(static_cast<unsigned char>(c)));
     return s;
 }
+static std::string hexPreview(const std::vector<uint8_t>& data, size_t maxBytes = 48) {
+    static const char* digits = "0123456789abcdef";
+    std::string out;
+    size_t count = std::min(data.size(), maxBytes);
+    out.reserve(count * 2);
+    for (size_t i = 0; i < count; ++i) {
+        out.push_back(digits[data[i] >> 4]);
+        out.push_back(digits[data[i] & 0x0F]);
+    }
+    if (data.size() > count) out += "...";
+    return out;
+}
 static std::wstring widen(const std::string& s) {
     if (s.empty()) return L"";
     int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0);
@@ -131,7 +171,14 @@ static void logLine(const std::string& text) {
     std::lock_guard<std::mutex> lock(g_logMutex);
     std::error_code ec;
     fs::create_directories(g_workDir, ec);
-    std::ofstream out(fs::path(g_workDir) / "server.log", std::ios::app);
+    fs::path logPath = fs::path(g_workDir) / "server.log";
+    if (fs::exists(logPath, ec) && fs::file_size(logPath, ec) > 5ull * 1024 * 1024) {
+        fs::path oldPath = logPath;
+        oldPath += ".1";
+        fs::remove(oldPath, ec);
+        fs::rename(logPath, oldPath, ec);
+    }
+    std::ofstream out(logPath, std::ios::app);
     out << nowIso() << " " << text << "\n";
 }
 
@@ -249,6 +296,43 @@ static int attrInt(const IppRequest& r, const std::string& name, int def = 0) {
     return static_cast<int>(be32(it->second.data()));
 }
 
+static bool attrBool(const IppRequest& r, const std::string& name, bool def = false) {
+    auto it = r.attrs.find(name);
+    if (it == r.attrs.end() || it->second.empty()) return def;
+    return it->second[0] != 0;
+}
+
+// page-ranges is a rangeOfInteger attribute in IPP. Some clients send a
+// textual "1-3,5" instead. Normalize both to text for the worker.
+static std::string attrPageRanges(const IppRequest& r) {
+    auto it = r.attrs.find("page-ranges");
+    if (it == r.attrs.end()) return "";
+    const auto& raw = it->second;
+    bool ascii = !raw.empty();
+    for (uint8_t c : raw) {
+        if (!std::isdigit(static_cast<unsigned char>(c)) && c != ',' && c != '-' && c != ' ') {
+            ascii = false;
+            break;
+        }
+    }
+    if (ascii) {
+        return std::string(raw.begin(), raw.end());
+    }
+    if (raw.size() >= 8 && (raw.size() % 8) == 0) {
+        std::string result;
+        for (size_t i = 0; i + 8 <= raw.size(); i += 8) {
+            int first = static_cast<int>(be32(raw.data() + i));
+            int last = static_cast<int>(be32(raw.data() + i + 4));
+            if (first < 1 || last < first || first > 10000 || last > 10000) return "invalid";
+            if (!result.empty()) result += ",";
+            result += std::to_string(first);
+            if (last != first) result += "-" + std::to_string(last);
+        }
+        return result;
+    }
+    return "invalid";
+}
+
 static int requestJobId(const IppRequest& r) {
     int id = attrInt(r, "job-id", 0);
     if (id > 0) return id;
@@ -264,7 +348,7 @@ static int requestJobId(const IppRequest& r) {
 
 static JobInfo* findJob(int id) {
     auto it = g_jobs.find(id);
-    return it == g_jobs.end() ? nullptr : &it->second;
+    return it == g_jobs.end() ? nullptr : it->second.get();
 }
 
 static void addJobAttributes(IppBuilder& b, const JobInfo& job) {
@@ -280,10 +364,85 @@ static void addJobAttributes(IppBuilder& b, const JobInfo& job) {
     b.integer("job-impressions", job.pages);
     b.integer("job-impressions-completed", job.pages);
     b.integer("job-media-sheets-completed", job.sheets);
-    b.integer("job-k-octets", 0);
+    b.integer("job-k-octets", static_cast<int>((job.bytes + 1023) / 1024));
     b.integer("time-at-creation", static_cast<int>(job.created));
+    if (job.pageRanges.empty()) {
+        b.str(0x44, "page-ranges", "1-");
+    } else {
+        b.str(0x44, "page-ranges", job.pageRanges);
+    }
     if (job.completed) b.integer("time-at-completed", static_cast<int>(job.completed));
+}
+
+static bool validPageRanges(const std::string& text) {
+    if (text.empty()) return true;
+    size_t i = 0;
+    bool any = false;
+    while (i < text.size()) {
+        while (i < text.size() && (text[i] == ',' || text[i] == ' ' || text[i] == '\t')) ++i;
+        if (i >= text.size()) break;
+        size_t start = i;
+        while (i < text.size() && std::isdigit(static_cast<unsigned char>(text[i]))) ++i;
+        if (i == start) return false;
+        int first = std::atoi(text.substr(start, i - start).c_str());
+        if (first < 1 || first > 10000) return false;
+        if (i < text.size() && text[i] == '-') {
+            ++i;
+            size_t rangeStart = i;
+            while (i < text.size() && std::isdigit(static_cast<unsigned char>(text[i]))) ++i;
+            if (i == rangeStart) return false;
+            int last = std::atoi(text.substr(rangeStart, i - rangeStart).c_str());
+            if (last < first || last > 10000) return false;
+        }
+        any = true;
+    }
+    return any;
+}
+
+static bool documentFormatOk(const IppRequest& req) {
+    std::string format = attrString(req, "document-format", "image/pwg-raster");
+    return format.empty() || format == "image/pwg-raster";
+}
+
+static fs::path jobsDirectory();
+static fs::path jobStatePath(int id);
+
+static bool storeJobDocument(JobInfo& job, const std::vector<uint8_t>& body, size_t dataPos) {
+    if (dataPos >= body.size()) return false;
+    fs::path directory = jobsDirectory() / (L"job-" + std::to_wstring(job.id));
+    std::error_code ec;
+    fs::create_directories(directory, ec);
+    fs::path document = directory / (L"doc-" + std::to_wstring(job.documents.size()) + L".pwg");
+    std::ofstream out(document, std::ios::binary | std::ios::trunc);
+    if (!out) return false;
+    out.write(reinterpret_cast<const char*>(body.data() + dataPos),
+        static_cast<std::streamsize>(body.size() - dataPos));
+    if (!out) return false;
+    out.close();
+    job.documents.push_back(document);
+    job.bytes += static_cast<int64_t>(body.size() - dataPos);
+    return true;
+}
+
+static std::vector<uint8_t> jobResponse(const IppRequest& req, const JobInfo& job, uint16_t status = 0) {
+    IppBuilder b;
+    b.header(status, req.requestId);
+    b.group(0x01);
+    b.str(0x47, "attributes-charset", "utf-8");
+    b.str(0x48, "attributes-natural-language", "en-us");
+    addJobAttributes(b, job);
     b.end();
+    return b.data;
+}
+
+static std::vector<uint8_t> emptySuccess(uint32_t requestId) {
+    IppBuilder b;
+    b.header(0x0000, requestId);
+    b.group(0x01);
+    b.str(0x47, "attributes-charset", "utf-8");
+    b.str(0x48, "attributes-natural-language", "en-us");
+    b.end();
+    return b.data;
 }
 
 static void addPrinterAttributes(IppBuilder& b) {
@@ -301,15 +460,26 @@ static void addPrinterAttributes(IppBuilder& b) {
     b.str(0x41, "printer-make-and-model", "Canon LBP-810-1120");
     b.str(0x41, "printer-location", "Local USB via CAPT IPP, port " + std::to_string(g_port));
     b.str(0x41, "printer-device-id", "MFG:Canon;MDL:LBP-1120;CMD:CAPT;SN:CAPTIPP-" + std::to_string(g_port) + ";");
-    b.enumeration("printer-state", 3); // idle
-    b.str(0x44, "printer-state-reasons", "none");
+    b.str(0x41, "printer-firmware-version", kVersion);
+    b.enumeration("printer-state", g_printerState.load());
+    {
+        std::lock_guard<std::mutex> lock(g_printerStatusMutex);
+        b.str(0x44, "printer-state-reasons", g_printerReasons);
+    }
     b.boolean("printer-is-accepting-jobs", true);
-    b.integer("queued-job-count", 0);
+    {
+        std::lock_guard<std::mutex> lock(g_jobsMutex);
+        int queued = 0;
+        for (const auto& [id, job] : g_jobs) {
+            if (job->state == 3 || job->state == 4) ++queued;
+        }
+        b.integer("queued-job-count", queued);
+    }
     b.integer("printer-up-time", static_cast<int>(std::chrono::duration_cast<std::chrono::seconds>(Clock::now() - g_startTime).count()));
     b.str(0x45, "printer-uuid", "urn:uuid:" + g_uuid);
     b.str(0x44, "ipp-versions-supported", "1.1");
     b.str(0x44, "ipp-versions-supported", "2.0");
-    b.boolean("multiple-document-jobs-supported", false);
+    b.boolean("multiple-document-jobs-supported", true);
     b.boolean("color-supported", false);
     b.str(0x44, "compression-supported", "none");
     b.str(0x49, "document-format-supported", "image/pwg-raster");
@@ -468,62 +638,497 @@ struct WorkerResult {
     std::string log;
 };
 
-static WorkerResult runWorker(const fs::path& pwg, int copies) {
-    WorkerResult result;
-    if (copies < 1) copies = 1;
-    for (int copy = 0; copy < copies; ++copy) {
-        fs::path logPath = pwg;
-        logPath += L".log";
-        std::wstring cmd = L"cmd.exe /d /s /c \"\"";
-        cmd += g_workerPath;
-        cmd += L"\" --native-pwg-session-stream \"";
-        cmd += pwg.wstring();
-        cmd += L"\" > \"";
-        cmd += logPath.wstring();
-        cmd += L"\" 2>&1\"";
-
-        logLine("worker copy " + std::to_string(copy + 1) + "/" + std::to_string(copies) +
-            " pwg=" + narrow(pwg.wstring()));
-        STARTUPINFOW si{};
-        si.cb = sizeof(si);
-        PROCESS_INFORMATION pi{};
-        std::vector<wchar_t> cmdBuf(cmd.begin(), cmd.end());
-        cmdBuf.push_back(L'\0');
-        if (!CreateProcessW(nullptr, cmdBuf.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
-            result.log = "CreateProcess failed: " + std::to_string(GetLastError());
-            return result;
-        }
-        DWORD wait = WaitForSingleObject(pi.hProcess, 330000);
-        DWORD code = 1;
-        GetExitCodeProcess(pi.hProcess, &code);
-        CloseHandle(pi.hThread);
-        CloseHandle(pi.hProcess);
-        if (wait != WAIT_OBJECT_0) {
-            result.log = "worker timeout";
-            return result;
-        }
-        std::string text;
-        {
-            std::ifstream in(logPath, std::ios::binary);
-            text.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
-        }
-        result.log = text;
-        logLine("worker exit=" + std::to_string(code) + " output=" + text.substr(0, 500));
-        if (code != 0) return result;
-
-        int pages = 1;
-        size_t p = text.find("NATIVE_STREAM_COMPLETED pages=");
-        if (p != std::string::npos) {
-            p += std::strlen("NATIVE_STREAM_COMPLETED pages=");
-            pages = std::atoi(text.c_str() + p);
-            if (pages < 1) pages = 1;
-        }
-        result.pages += pages;
-        std::error_code ec;
-        fs::remove(logPath, ec);
+static void stopCurrentWorker() {
+    std::lock_guard<std::mutex> lock(g_workerProcessMutex);
+    if (g_workerProcess) {
+        TerminateProcess(g_workerProcess, 1);
     }
+}
+
+static WorkerResult runWorker(const fs::path& pwg, const std::string& pageRanges) {
+    WorkerResult result;
+    fs::path logPath = pwg;
+    logPath += L".log";
+
+    std::wstring command = L"\"" + g_workerPath + L"\" --native-pwg-session-stream \"" + pwg.wstring() + L"\"";
+    if (!pageRanges.empty()) {
+        command += L" --page-ranges \"" + widen(pageRanges) + L"\"";
+    }
+    if (g_fitPages) {
+        command += L" --fit";
+    }
+
+    SECURITY_ATTRIBUTES sa{};
+    sa.nLength = sizeof(sa);
+    sa.bInheritHandle = TRUE;
+    HANDLE log = CreateFileW(logPath.c_str(), GENERIC_WRITE, FILE_SHARE_READ, &sa,
+        CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (log == INVALID_HANDLE_VALUE) {
+        result.log = "cannot create worker log: " + std::to_string(GetLastError());
+        return result;
+    }
+    HANDLE nul = CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+        &sa, OPEN_EXISTING, 0, nullptr);
+
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    si.dwFlags = STARTF_USESTDHANDLES;
+    si.hStdInput = nul;
+    si.hStdOutput = log;
+    si.hStdError = log;
+    PROCESS_INFORMATION pi{};
+    std::vector<wchar_t> cmdBuf(command.begin(), command.end());
+    cmdBuf.push_back(L'\0');
+
+    logLine("worker start: " + narrow(pwg.wstring()) +
+        (pageRanges.empty() ? "" : " ranges=" + pageRanges) +
+        (g_fitPages ? " fit=1" : " fit=0"));
+    if (!CreateProcessW(nullptr, cmdBuf.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW,
+            nullptr, nullptr, &si, &pi)) {
+        result.log = "CreateProcess failed: " + std::to_string(GetLastError());
+        CloseHandle(log);
+        if (nul != INVALID_HANDLE_VALUE) CloseHandle(nul);
+        return result;
+    }
+    if (nul != INVALID_HANDLE_VALUE) CloseHandle(nul);
+    {
+        std::lock_guard<std::mutex> lock(g_workerProcessMutex);
+        g_workerProcess = pi.hProcess;
+    }
+
+    DWORD wait = WaitForSingleObject(pi.hProcess, 330000);
+    if (wait != WAIT_OBJECT_0) {
+        TerminateProcess(pi.hProcess, 1);
+        WaitForSingleObject(pi.hProcess, 5000);
+    }
+    DWORD code = 1;
+    GetExitCodeProcess(pi.hProcess, &code);
+    {
+        std::lock_guard<std::mutex> lock(g_workerProcessMutex);
+        if (g_workerProcess == pi.hProcess) g_workerProcess = nullptr;
+    }
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    CloseHandle(log);
+
+    std::string text;
+    {
+        std::ifstream in(logPath, std::ios::binary);
+        text.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    }
+    result.log = text;
+    logLine("worker exit=" + std::to_string(code) + " output=" + text.substr(0, 500));
+    if (wait != WAIT_OBJECT_0) {
+        result.log += "\nworker timeout";
+        return result;
+    }
+    if (code != 0) {
+        return result;
+    }
+
+    int pages = 1;
+    size_t p = text.find("NATIVE_STREAM_COMPLETED pages=");
+    if (p != std::string::npos) {
+        p += std::strlen("NATIVE_STREAM_COMPLETED pages=");
+        pages = std::atoi(text.c_str() + p);
+        if (pages < 1) pages = 1;
+    }
+    result.pages = pages;
     result.ok = true;
+    std::error_code ec;
+    fs::remove(logPath, ec);
     return result;
+}
+
+// ---------------------------------------------------------------------------
+// Job queue and durable state
+// ---------------------------------------------------------------------------
+
+static fs::path jobsDirectory() {
+    return fs::path(g_workDir) / L"jobs";
+}
+
+static fs::path jobStatePath(int id) {
+    return jobsDirectory() / (L"job-" + std::to_wstring(id) + L".state");
+}
+
+static void persistJobLocked(const JobInfo& job) {
+    std::error_code ec;
+    fs::create_directories(jobsDirectory(), ec);
+    fs::path target = jobStatePath(job.id);
+    fs::path temp = target;
+    temp += L".tmp";
+    std::ofstream out(temp, std::ios::binary | std::ios::trunc);
+    if (!out) return;
+    out << "id=" << job.id << "\n";
+    out << "state=" << job.state << "\n";
+    out << "copies=" << job.copies << "\n";
+    out << "pages=" << job.pages << "\n";
+    out << "sheets=" << job.sheets << "\n";
+    out << "bytes=" << job.bytes << "\n";
+    out << "last=" << (job.lastDocument ? 1 : 0) << "\n";
+    out << "enqueued=" << (job.enqueued ? 1 : 0) << "\n";
+    out << "created=" << static_cast<long long>(job.created) << "\n";
+    out << "completed=" << static_cast<long long>(job.completed) << "\n";
+    out << "ranges=" << job.pageRanges << "\n";
+    for (const auto& document : job.documents) {
+        std::error_code relEc;
+        fs::path relative = fs::relative(document, g_workDir, relEc);
+        out << "doc=" << (relEc ? document.string() : relative.string()) << "\n";
+    }
+    out.close();
+    fs::rename(temp, target, ec);
+}
+
+static void enqueueJob(int id) {
+    {
+        std::lock_guard<std::mutex> lock(g_jobsMutex);
+        auto it = g_jobs.find(id);
+        if (it == g_jobs.end()) return;
+        JobInfo& job = *it->second;
+        if (job.enqueued || job.state >= 7) return;
+        job.enqueued = true;
+        job.state = 3;
+        job.reasons = "job-queued";
+        persistJobLocked(job);
+    }
+    {
+        std::lock_guard<std::mutex> lock(g_jobQueueMutex);
+        g_jobQueue.push_back(id);
+    }
+    g_jobQueueCv.notify_one();
+}
+
+static JobInfo waitForJob(int id, int timeoutSeconds) {
+    std::unique_lock<std::mutex> lock(g_jobsMutex);
+    auto done = [id] {
+        auto it = g_jobs.find(id);
+        if (it == g_jobs.end()) return true;
+        int state = it->second->state;
+        return state == 7 || state == 8 || state == 9;
+    };
+    g_jobStateCv.wait_for(lock, std::chrono::seconds(timeoutSeconds), done);
+    auto it = g_jobs.find(id);
+    return it == g_jobs.end() ? JobInfo{} : *it->second;
+}
+
+static void cleanupOldJobs() {
+    std::error_code ec;
+    const auto cutoff = fs::file_time_type::clock::now() - std::chrono::hours(24 * 7);
+    for (const auto& entry : fs::directory_iterator(jobsDirectory(), ec)) {
+        if (!entry.is_regular_file()) continue;
+        if (entry.path().extension() != L".state") continue;
+        std::ifstream in(entry.path());
+        std::string line;
+        std::string state;
+        while (std::getline(in, line)) {
+            if (line.rfind("state=", 0) == 0) {
+                state = line.substr(6);
+                break;
+            }
+        }
+        if (state == "3" || state == "4") continue;
+        auto modified = fs::last_write_time(entry.path(), ec);
+        if (ec || modified >= cutoff) continue;
+        fs::path jobDirectory = entry.path();
+        jobDirectory.replace_extension();
+        fs::remove_all(jobDirectory, ec);
+        fs::remove(entry.path(), ec);
+    }
+}
+
+static void loadJobs() {
+    std::error_code ec;
+    fs::create_directories(jobsDirectory(), ec);
+    int maxId = 0;
+    std::vector<int> pending;
+
+    for (const auto& entry : fs::directory_iterator(jobsDirectory(), ec)) {
+        if (!entry.is_regular_file()) continue;
+        if (entry.path().extension() != L".state") continue;
+        std::ifstream in(entry.path(), std::ios::binary);
+        if (!in) continue;
+
+        JobInfo job;
+        job.created = std::time(nullptr);
+        std::string line;
+        while (std::getline(in, line)) {
+            if (!line.empty() && line.back() == '\r') line.pop_back();
+            size_t eq = line.find('=');
+            if (eq == std::string::npos) continue;
+            std::string key = line.substr(0, eq);
+            std::string value = line.substr(eq + 1);
+            if (key == "id") job.id = std::atoi(value.c_str());
+            else if (key == "state") job.state = std::atoi(value.c_str());
+            else if (key == "copies") job.copies = std::max(1, std::atoi(value.c_str()));
+            else if (key == "pages") job.pages = std::atoi(value.c_str());
+            else if (key == "sheets") job.sheets = std::atoi(value.c_str());
+            else if (key == "bytes") job.bytes = std::atoll(value.c_str());
+            else if (key == "last") job.lastDocument = value == "1";
+            else if (key == "enqueued") job.enqueued = value == "1";
+            else if (key == "created") job.created = static_cast<std::time_t>(std::atoll(value.c_str()));
+            else if (key == "completed") job.completed = static_cast<std::time_t>(std::atoll(value.c_str()));
+            else if (key == "ranges") job.pageRanges = value;
+            else if (key == "doc") {
+                fs::path document = fs::path(widen(value));
+                if (document.is_relative()) document = fs::path(g_workDir) / document;
+                job.documents.push_back(document);
+            }
+        }
+        if (job.id <= 0 || job.copies < 1) continue;
+        if (job.copies > 99) job.copies = 99;
+        maxId = std::max(maxId, job.id);
+        job.name = "recovered job";
+        job.user = "system";
+
+        if (job.state == 4) {
+            job.state = 8;
+            job.reasons = "job-stopped";
+            job.completed = std::time(nullptr);
+            persistJobLocked(job);
+            logLine("recovered job " + std::to_string(job.id) +
+                " as aborted (unknown print outcome; not reprinted)");
+        } else if (job.state == 3 && !job.lastDocument) {
+            job.state = 8;
+            job.reasons = "job-stopped";
+            job.completed = std::time(nullptr);
+            persistJobLocked(job);
+            logLine("recovered incomplete job " + std::to_string(job.id) + " as aborted");
+        } else if (job.state == 3 && job.lastDocument && !job.documents.empty()) {
+            job.reasons = "job-queued";
+            pending.push_back(job.id);
+        }
+        g_jobs[job.id] = std::make_shared<JobInfo>(job);
+    }
+
+    g_nextJob.store(maxId + 1);
+    for (int id : pending) {
+        enqueueJob(id);
+    }
+    if (maxId > 0) {
+        logLine("loaded " + std::to_string(g_jobs.size()) + " job record(s), max id " +
+            std::to_string(maxId) + ", pending " + std::to_string(pending.size()));
+    }
+}
+
+static void processJob(int id) {
+    std::vector<fs::path> documents;
+    int copies = 1;
+    std::string pageRanges;
+    {
+        std::lock_guard<std::mutex> lock(g_jobsMutex);
+        auto it = g_jobs.find(id);
+        if (it == g_jobs.end()) return;
+        JobInfo& job = *it->second;
+        if (job.state >= 7 || job.cancelRequested) {
+            job.state = 7;
+            job.reasons = "job-canceled-by-user";
+            job.completed = std::time(nullptr);
+            persistJobLocked(job);
+            return;
+        }
+        job.state = 4;
+        job.reasons = "job-printing";
+        job.pages = 0;
+        job.sheets = 0;
+        persistJobLocked(job);
+        documents = job.documents;
+        copies = job.copies;
+        pageRanges = job.pageRanges;
+    }
+
+    g_jobActive.store(true);
+    g_activeJobId.store(id);
+    g_printerState.store(4);
+    {
+        std::lock_guard<std::mutex> lock(g_printerStatusMutex);
+        g_printerReasons = "none";
+    }
+
+    int printed = 0;
+    bool failed = false;
+    bool canceled = false;
+    for (const auto& document : documents) {
+        for (int copy = 0; copy < copies; ++copy) {
+            {
+                std::lock_guard<std::mutex> lock(g_jobsMutex);
+                auto it = g_jobs.find(id);
+                if (it != g_jobs.end() && (it->second->cancelRequested || g_stop.load())) {
+                    canceled = true;
+                    break;
+                }
+            }
+            WorkerResult result;
+            {
+                std::lock_guard<std::mutex> usbLock(g_usbMutex);
+                result = runWorker(document, pageRanges);
+            }
+            printed += result.pages;
+            {
+                std::lock_guard<std::mutex> lock(g_jobsMutex);
+                auto it = g_jobs.find(id);
+                if (it != g_jobs.end()) {
+                    it->second->pages = printed;
+                    it->second->sheets = printed;
+                    if (result.log.find("CAPT_WORKER_WAIT media-empty") != std::string::npos) {
+                        it->second->reasons = "job-printing";
+                    }
+                    persistJobLocked(*it->second);
+                }
+            }
+            if (!result.ok) {
+                failed = true;
+                break;
+            }
+        }
+        if (failed || canceled) break;
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(g_jobsMutex);
+        auto it = g_jobs.find(id);
+        if (it != g_jobs.end()) {
+            JobInfo& job = *it->second;
+            job.completed = std::time(nullptr);
+            if (canceled || job.cancelRequested) {
+                canceled = true;
+                job.state = 7;
+                job.reasons = "job-canceled-by-user";
+            } else if (failed) {
+                job.state = 8;
+                job.reasons = "job-stopped";
+            } else {
+                job.state = 9;
+                job.reasons = "job-completed-successfully";
+            }
+            persistJobLocked(job);
+        }
+    }
+    g_jobStateCv.notify_all();
+
+    if (!failed && !canceled) {
+        for (const auto& document : documents) {
+            std::error_code ec;
+            fs::remove(document, ec);
+            fs::remove(document.string() + ".log", ec);
+        }
+    }
+    g_jobActive.store(false);
+    g_activeJobId.store(0);
+    g_printerState.store(3);
+    {
+        std::lock_guard<std::mutex> lock(g_printerStatusMutex);
+        g_printerReasons = "none";
+    }
+    logLine("job " + std::to_string(id) + (canceled ? " canceled" : failed ? " failed" : " completed") +
+        " pages=" + std::to_string(printed));
+}
+
+static void printWorkerLoop() {
+    for (;;) {
+        int id = 0;
+        {
+            std::unique_lock<std::mutex> lock(g_jobQueueMutex);
+            g_jobQueueCv.wait(lock, [] { return g_stop.load() || !g_jobQueue.empty(); });
+            if (g_stop.load()) break;
+            if (g_jobQueue.empty()) continue;
+            id = g_jobQueue.front();
+            g_jobQueue.pop_front();
+        }
+        processJob(id);
+    }
+}
+
+static bool runStatusCommand(std::string& output) {
+    fs::path logPath = fs::path(g_workDir) / L"status.log";
+    SECURITY_ATTRIBUTES sa{};
+    sa.nLength = sizeof(sa);
+    sa.bInheritHandle = TRUE;
+    HANDLE log = CreateFileW(logPath.c_str(), GENERIC_WRITE, FILE_SHARE_READ, &sa,
+        CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (log == INVALID_HANDLE_VALUE) return false;
+    HANDLE nul = CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+        &sa, OPEN_EXISTING, 0, nullptr);
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    si.dwFlags = STARTF_USESTDHANDLES;
+    si.hStdInput = nul;
+    si.hStdOutput = log;
+    si.hStdError = log;
+    PROCESS_INFORMATION pi{};
+    std::wstring command = L"\"" + g_workerPath + L"\" --status";
+    std::vector<wchar_t> cmdBuf(command.begin(), command.end());
+    cmdBuf.push_back(L'\0');
+    if (!CreateProcessW(nullptr, cmdBuf.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW,
+            nullptr, nullptr, &si, &pi)) {
+        CloseHandle(log);
+        if (nul != INVALID_HANDLE_VALUE) CloseHandle(nul);
+        return false;
+    }
+    if (nul != INVALID_HANDLE_VALUE) CloseHandle(nul);
+    DWORD wait = WaitForSingleObject(pi.hProcess, 15000);
+    if (wait != WAIT_OBJECT_0) {
+        TerminateProcess(pi.hProcess, 1);
+        WaitForSingleObject(pi.hProcess, 5000);
+    }
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    CloseHandle(log);
+    std::ifstream in(logPath, std::ios::binary);
+    output.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    std::error_code ec;
+    fs::remove(logPath, ec);
+    return wait == WAIT_OBJECT_0;
+}
+
+static void statusLoop() {
+    int ticks = 0;
+    while (!g_stop.load()) {
+        std::this_thread::sleep_for(std::chrono::seconds(1));
+        if (g_stop.load()) break;
+        if (++ticks < 10) continue;
+        ticks = 0;
+        if (g_jobActive.load()) continue;
+
+        std::string output;
+        {
+            std::lock_guard<std::mutex> usbLock(g_usbMutex);
+            if (g_jobActive.load()) continue;
+            if (!runStatusCommand(output)) {
+                g_printerState.store(5);
+                std::lock_guard<std::mutex> lock(g_printerStatusMutex);
+                g_printerReasons = "offline";
+                continue;
+            }
+        }
+        unsigned basic = 0, paper = 0, engine = 0;
+        int ready = 0;
+        if (sscanf_s(output.c_str(), "STATUS basic=0x%x paper=0x%x engine=0x%x ready=%d",
+                &basic, &paper, &engine, &ready) != 4) {
+            continue;
+        }
+        int state = 3;
+        std::string reasons = "none";
+        if ((basic & 0x10) != 0) {
+            state = 5;
+            reasons = "offline";
+        } else if ((engine & 0x4000) != 0) {
+            state = 5;
+            reasons = "door-open";
+        } else if ((engine & 0x0100) != 0) {
+            state = 5;
+            reasons = "media-jam";
+        } else if ((engine & 0x0200) != 0 || (paper & 0x80) == 0) {
+            state = 5;
+            reasons = "media-empty";
+        } else if ((basic & 0x02) != 0) {
+            state = 5;
+            reasons = "none";
+        }
+        g_printerState.store(state);
+        std::lock_guard<std::mutex> lock(g_printerStatusMutex);
+        g_printerReasons = reasons;
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -532,12 +1137,17 @@ static WorkerResult runWorker(const fs::path& pwg, int copies) {
 
 // The request body is needed for Print-Job/Send-Document.
 static std::vector<uint8_t> handleIpp(const std::vector<uint8_t>& body, const std::string& path) {
+    (void)path;
     IppRequest req;
-    if (!parseIpp(body, req)) return ippError(0, 0x0400);
+    if (!parseIpp(body, req)) {
+        logLine("IPP parse failed body=" + std::to_string(body.size()) + " head=" + hexPreview(body));
+        return ippError(0, 0x0400);
+    }
 
     logLine("IPP op=" + std::to_string(req.op) + " req=" + std::to_string(req.requestId) +
         " job=" + std::to_string(requestJobId(req)) +
         " copies=" + std::to_string(attrInt(req, "copies", 1)) +
+        " ranges=" + attrPageRanges(req) +
         " format=" + attrString(req, "document-format", "") +
         " body=" + std::to_string(body.size()) +
         " data=" + std::to_string(body.size() > req.dataPos ? body.size() - req.dataPos : 0));
@@ -548,44 +1158,35 @@ static std::vector<uint8_t> handleIpp(const std::vector<uint8_t>& body, const st
         addPrinterAttributes(b);
         return b.data;
     }
-    if (req.op == 0x0004) {
-        IppBuilder b;
-        b.header(0x0000, req.requestId);
-        b.group(0x01);
-        b.str(0x47, "attributes-charset", "utf-8");
-        b.str(0x48, "attributes-natural-language", "en-us");
-        b.end();
-        return b.data;
+    if (req.op == 0x0004) { // Validate-Job
+        if (!documentFormatOk(req)) return ippError(req.requestId, 0x040A);
+        if (!validPageRanges(attrPageRanges(req))) return ippError(req.requestId, 0x0400);
+        return emptySuccess(req.requestId);
     }
     if (req.op == 0x0009) { // Get-Job-Attributes
         int id = requestJobId(req);
         std::lock_guard<std::mutex> lock(g_jobsMutex);
         JobInfo* job = findJob(id);
         if (!job) return ippError(req.requestId, 0x0406);
-        IppBuilder b;
-        b.header(0x0000, req.requestId);
-        b.group(0x01);
-        b.str(0x47, "attributes-charset", "utf-8");
-        b.str(0x48, "attributes-natural-language", "en-us");
-        addJobAttributes(b, *job);
-        return b.data;
+        return jobResponse(req, *job);
     }
     if (req.op == 0x0008) { // Cancel-Job
         int id = requestJobId(req);
-        std::lock_guard<std::mutex> lock(g_jobsMutex);
-        JobInfo* job = findJob(id);
-        if (job) {
+        bool active = g_activeJobId.load() == id;
+        {
+            std::lock_guard<std::mutex> lock(g_jobsMutex);
+            JobInfo* job = findJob(id);
+            if (!job) return ippError(req.requestId, 0x0406);
+            job->cancelRequested = true;
             job->state = 7;
             job->reasons = "job-canceled-by-user";
             job->completed = std::time(nullptr);
+            job->enqueued = false;
+            persistJobLocked(*job);
         }
-        IppBuilder b;
-        b.header(0x0000, req.requestId);
-        b.group(0x01);
-        b.str(0x47, "attributes-charset", "utf-8");
-        b.str(0x48, "attributes-natural-language", "en-us");
-        b.end();
-        return b.data;
+        g_jobStateCv.notify_all();
+        if (active) stopCurrentWorker();
+        return emptySuccess(req.requestId);
     }
     if (req.op == 0x000A) { // Get-Jobs
         IppBuilder b;
@@ -595,140 +1196,115 @@ static std::vector<uint8_t> handleIpp(const std::vector<uint8_t>& body, const st
         b.str(0x48, "attributes-natural-language", "en-us");
         std::lock_guard<std::mutex> lock(g_jobsMutex);
         for (const auto& [id, job] : g_jobs) {
-            b.group(0x02);
-            b.str(0x45, "job-uri", "ipp://127.0.0.1:" + std::to_string(g_port) + "/ipp/print/job-" + std::to_string(id));
-            b.integer("job-id", id);
-            b.enumeration("job-state", job.state);
-            b.str(0x44, "job-state-reasons", job.reasons);
+            addJobAttributes(b, *job);
         }
         b.end();
         return b.data;
     }
 
     if (req.op == 0x0005) { // Create-Job
-        std::lock_guard<std::mutex> lock(g_jobsMutex);
-        int id = g_nextJob.fetch_add(1);
+        if (!documentFormatOk(req)) return ippError(req.requestId, 0x040A);
+        std::string ranges = attrPageRanges(req);
+        if (!validPageRanges(ranges)) return ippError(req.requestId, 0x0400);
+        int copies = std::clamp(attrInt(req, "copies", 1), 1, 99);
+
         JobInfo job;
-        job.id = id;
+        job.id = g_nextJob.fetch_add(1);
         job.name = attrString(req, "job-name", "document");
         job.user = attrString(req, "requesting-user-name", "windows");
         job.state = 3;
-        job.copies = std::clamp(attrInt(req, "copies", 1), 1, 99);
+        job.copies = copies;
+        job.pageRanges = ranges;
+        job.lastDocument = false;
         job.reasons = "job-queued";
         job.created = std::time(nullptr);
-        g_jobs[id] = job;
-        IppBuilder b;
-        b.header(0x0000, req.requestId);
-        b.group(0x01);
-        b.str(0x47, "attributes-charset", "utf-8");
-        b.str(0x48, "attributes-natural-language", "en-us");
-        addJobAttributes(b, job);
-        return b.data;
+
+        std::lock_guard<std::mutex> lock(g_jobsMutex);
+        g_jobs[job.id] = std::make_shared<JobInfo>(job);
+        persistJobLocked(job);
+        return jobResponse(req, job);
     }
 
     if (req.op == 0x0006) { // Send-Document
         int id = requestJobId(req);
         if (id <= 0) return ippError(req.requestId, 0x0400);
-        int copies = 1;
+        if (!documentFormatOk(req)) return ippError(req.requestId, 0x040A);
+        bool last = attrBool(req, "last-document", true);
+        std::string ranges = attrPageRanges(req);
+
+        JobInfo snapshot;
+        bool enqueue = false;
         {
             std::lock_guard<std::mutex> lock(g_jobsMutex);
             JobInfo* job = findJob(id);
             if (!job) return ippError(req.requestId, 0x0406);
-            job->state = 4;
-            job->reasons = "job-printing";
-            copies = job->copies;
-        }
-
-        fs::create_directories(g_workDir);
-        fs::path pwg = fs::path(g_workDir) / (L"job-" + std::to_wstring(id) + L".pwg");
-        {
-            std::ofstream out(pwg, std::ios::binary);
-            out.write(reinterpret_cast<const char*>(body.data() + req.dataPos),
-                static_cast<std::streamsize>(body.size() - req.dataPos));
-        }
-        WorkerResult wr = runWorker(pwg, copies);
-        std::error_code ec;
-        fs::remove(pwg, ec);
-        std::lock_guard<std::mutex> lock(g_jobsMutex);
-        JobInfo* job = findJob(id);
-        if (job) {
-            job->completed = std::time(nullptr);
-            if (wr.ok) {
-                job->state = 9;
-                job->reasons = "job-completed-successfully";
-                job->pages = wr.pages;
-                job->sheets = wr.pages;
-            } else {
-                job->state = 8;
-                job->reasons = "job-stopped";
+            if (job->state >= 7 || job->enqueued) return ippError(req.requestId, 0x0404);
+            if (!ranges.empty()) {
+                if (!validPageRanges(ranges)) return ippError(req.requestId, 0x0400);
+                job->pageRanges = ranges;
             }
+            const bool hasData = req.dataPos < body.size();
+            if (hasData) {
+                if (!storeJobDocument(*job, body, req.dataPos)) {
+                    job->state = 8;
+                    job->reasons = "job-stopped";
+                    job->completed = std::time(nullptr);
+                    persistJobLocked(*job);
+                    return ippError(req.requestId, 0x0501);
+                }
+            } else if (job->documents.empty()) {
+                return ippError(req.requestId, 0x0400);
+            }
+            job->lastDocument = last;
+            job->state = 3;
+            job->reasons = "job-queued";
+            persistJobLocked(*job);
+            snapshot = *job;
+            enqueue = last;
         }
-        IppBuilder b;
-        b.header(wr.ok ? 0x0000 : 0x0507, req.requestId);
-        b.group(0x01);
-        b.str(0x47, "attributes-charset", "utf-8");
-        b.str(0x48, "attributes-natural-language", "en-us");
-        if (job) addJobAttributes(b, *job);
-        return b.data;
+        if (enqueue) {
+            enqueueJob(id);
+            JobInfo finalJob = waitForJob(id, g_jobTimeoutSeconds);
+            return jobResponse(req, finalJob);
+        }
+        return jobResponse(req, snapshot);
     }
 
     if (req.op == 0x0002) { // Print-Job
-        std::string format = attrString(req, "document-format", "image/pwg-raster");
-        if (format != "image/pwg-raster") return ippError(req.requestId, 0x0406);
-        int copies = attrInt(req, "copies", 1);
-        if (copies < 1) copies = 1;
-        if (copies > 99) copies = 99;
+        if (!documentFormatOk(req)) return ippError(req.requestId, 0x040A);
+        std::string ranges = attrPageRanges(req);
+        if (!validPageRanges(ranges)) return ippError(req.requestId, 0x0400);
+        int copies = std::clamp(attrInt(req, "copies", 1), 1, 99);
 
-        int id = 0;
+        JobInfo job;
+        job.id = g_nextJob.fetch_add(1);
+        job.name = attrString(req, "job-name", "document");
+        job.user = attrString(req, "requesting-user-name", "windows");
+        job.state = 3;
+        job.copies = copies;
+        job.pageRanges = ranges;
+        job.lastDocument = true;
+        job.reasons = "job-queued";
+        job.created = std::time(nullptr);
         {
             std::lock_guard<std::mutex> lock(g_jobsMutex);
-            id = g_nextJob.fetch_add(1);
-            JobInfo job;
-            job.id = id;
-            job.name = attrString(req, "job-name", "document");
-            job.user = attrString(req, "requesting-user-name", "windows");
-            job.state = 4;
-            job.copies = copies;
-            job.reasons = "job-printing";
-            job.created = std::time(nullptr);
-            g_jobs[id] = job;
-        }
-
-        fs::create_directories(g_workDir);
-        fs::path pwg = fs::path(g_workDir) / (L"job-" + std::to_wstring(id) + L".pwg");
-        {
-            std::ofstream out(pwg, std::ios::binary);
-            out.write(reinterpret_cast<const char*>(body.data() + req.dataPos),
-                static_cast<std::streamsize>(body.size() - req.dataPos));
-        }
-        WorkerResult wr = runWorker(pwg, copies);
-        std::error_code ec;
-        fs::remove(pwg, ec);
-        JobInfo jobCopy;
-        {
-            std::lock_guard<std::mutex> lock(g_jobsMutex);
-            JobInfo* job = findJob(id);
-            if (job) {
-                job->completed = std::time(nullptr);
-                if (wr.ok) {
-                    job->state = 9;
-                    job->reasons = "job-completed-successfully";
-                    job->pages = wr.pages;
-                    job->sheets = wr.pages;
-                } else {
-                    job->state = 8;
-                    job->reasons = "job-stopped";
+            g_jobs[job.id] = std::make_shared<JobInfo>(job);
+            JobInfo* stored = findJob(job.id);
+            if (!stored || !storeJobDocument(*stored, body, req.dataPos)) {
+                if (stored) {
+                    stored->state = 8;
+                    stored->reasons = "job-stopped";
+                    stored->completed = std::time(nullptr);
+                    persistJobLocked(*stored);
                 }
-                jobCopy = *job;
+                return ippError(req.requestId, 0x0501);
             }
+            persistJobLocked(*stored);
+            job = *stored;
         }
-        IppBuilder b;
-        b.header(wr.ok ? 0x0000 : 0x0507, req.requestId);
-        b.group(0x01);
-        b.str(0x47, "attributes-charset", "utf-8");
-        b.str(0x48, "attributes-natural-language", "en-us");
-        addJobAttributes(b, jobCopy);
-        return b.data;
+        enqueueJob(job.id);
+        JobInfo finalJob = waitForJob(job.id, g_jobTimeoutSeconds);
+        return jobResponse(req, finalJob);
     }
 
     return ippError(req.requestId, 0x0503);
@@ -738,11 +1314,26 @@ static std::vector<uint8_t> handleIpp(const std::vector<uint8_t>& body, const st
 // HTTP connection handler
 // ---------------------------------------------------------------------------
 
+static std::atomic<int> g_activeClients{0};
+
 static void handleClient(SOCKET client) {
+    int active = g_activeClients.fetch_add(1) + 1;
+    if (active > 32) {
+        const char* busy = "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        send(client, busy, static_cast<int>(std::strlen(busy)), 0);
+        closesocket(client);
+        g_activeClients.fetch_sub(1);
+        return;
+    }
+    DWORD timeout = 30000;
+    setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&timeout), sizeof(timeout));
+    setsockopt(client, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<const char*>(&timeout), sizeof(timeout));
+
     std::string path;
     std::vector<uint8_t> body;
     if (!readHttpRequest(client, path, body)) {
         closesocket(client);
+        g_activeClients.fetch_sub(1);
         return;
     }
     std::vector<uint8_t> response = handleIpp(body, path);
@@ -750,6 +1341,7 @@ static void handleClient(SOCKET client) {
     sendHttp(client, response);
     shutdown(client, SD_SEND);
     closesocket(client);
+    g_activeClients.fetch_sub(1);
 }
 
 // ---------------------------------------------------------------------------
@@ -793,6 +1385,11 @@ static void runServer() {
     std::printf("CAPT IPP server listening on 127.0.0.1:%u\n", g_port);
     std::fflush(stdout);
 
+    cleanupOldJobs();
+    loadJobs();
+    std::thread printThread(printWorkerLoop);
+    std::thread statusThread(statusLoop);
+
     while (!g_stop.load()) {
         fd_set set;
         FD_ZERO(&set);
@@ -804,6 +1401,12 @@ static void runServer() {
         if (client == INVALID_SOCKET) continue;
         std::thread(handleClient, client).detach();
     }
+
+    g_stop.store(true);
+    g_jobQueueCv.notify_all();
+    stopCurrentWorker();
+    if (printThread.joinable()) printThread.join();
+    if (statusThread.joinable()) statusThread.join();
 
     closesocket(listenSocket);
     WSACleanup();
@@ -833,6 +1436,7 @@ static DWORD WINAPI serviceCtrlHandler(DWORD control, DWORD, void*, void*) {
         reportStatus(SERVICE_STOP_PENDING, NO_ERROR, 5000);
         g_stop.store(true);
         if (g_stopEvent) SetEvent(g_stopEvent);
+        stopCurrentWorker();
     }
     return NO_ERROR;
 }
@@ -902,7 +1506,18 @@ static std::wstring extractEmbedded(int id, const fs::path& dir,
 }
 
 static std::wstring ensureEmbeddedWorker(const fs::path& dir) {
-    return extractEmbedded(101, dir, L"capt_pwg_worker", L"exe");
+    std::wstring path = extractEmbedded(101, dir, L"capt_pwg_worker", L"exe");
+    if (!path.empty()) {
+        std::error_code ec;
+        for (const auto& entry : fs::directory_iterator(dir, ec)) {
+            if (entry.path().extension() != L".exe") continue;
+            std::wstring name = entry.path().filename().wstring();
+            if (name.rfind(L"capt_pwg_worker_", 0) == 0 && entry.path().wstring() != path) {
+                fs::remove(entry.path(), ec);
+            }
+        }
+    }
+    return path;
 }
 
 static bool isElevated() {
@@ -962,6 +1577,11 @@ static int runInstaller(bool uninstall) {
 
     if (!isElevated()) {
         std::wstring args = uninstall ? L"--uninstall-elevated" : L"--install-elevated";
+        if (!uninstall) {
+            args += L" --port " + std::to_wstring(g_port);
+            if (g_fitPages) args += L" --fit";
+            if (g_noTestPage) args += L" --no-test-page";
+        }
         DWORD code = 1;
         DWORD err = relaunchElevated(self, args, &code);
         if (err) {
@@ -985,6 +1605,9 @@ static int runInstaller(bool uninstall) {
     std::wstring command = L"powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"" + script + L"\"";
     if (!uninstall) {
         command += L" -ServerPath \"" + std::wstring(self) + L"\"";
+        command += L" -Port " + std::to_wstring(g_port);
+        if (g_fitPages) command += L" -FitPages";
+        if (g_noTestPage) command += L" -NoTestPage";
     }
     DWORD code = 1;
     DWORD err = runAndWait(command, &code);
@@ -999,14 +1622,23 @@ int wmain(int argc, wchar_t** argv) {
     bool service = false;
     bool install = false;
     bool uninstall = false;
+    bool showVersion = false;
+    bool showHelp = false;
+    bool showStatus = false;
     std::string workerOverride;
     std::string workOverride;
     for (int i = 1; i < argc; ++i) {
         std::wstring a = argv[i];
         if (a == L"--service") service = true;
         else if (a == L"--console") service = false;
-        else if (a == L"--install" || a == L"--install-elevated") install = true;
+        else if (a == L"--install" || a == L"--install-elevated" || a == L"--repair") install = true;
         else if (a == L"--uninstall" || a == L"--uninstall-elevated") uninstall = true;
+        else if (a == L"--version") showVersion = true;
+        else if (a == L"--help" || a == L"-h" || a == L"/?") showHelp = true;
+        else if (a == L"--status") showStatus = true;
+        else if (a == L"--fit") g_fitPages = true;
+        else if (a == L"--no-test-page") g_noTestPage = true;
+        else if (a == L"--job-timeout" && i + 1 < argc) g_jobTimeoutSeconds = std::max(5, _wtoi(argv[++i]));
         else if (a == L"--port" && i + 1 < argc) g_port = static_cast<uint16_t>(_wtoi(argv[++i]));
         else if (a == L"--worker" && i + 1 < argc) workerOverride = narrow(argv[++i]);
         else if (a == L"--workdir" && i + 1 < argc) workOverride = narrow(argv[++i]);
@@ -1046,6 +1678,39 @@ int wmain(int argc, wchar_t** argv) {
         static_cast<unsigned long long>(std::hash<std::string>{}("CanonLBP8101120" + std::to_string(g_port))) & 0xFFFFFFFFFFFFull);
     g_uuid = uuid;
 
+    if (showVersion) {
+        std::printf("capt_ipp_server %s\n", kVersion);
+        return 0;
+    }
+    if (showHelp) {
+        std::printf(
+            "capt_ipp_server %s\n"
+            "  --install              install service and queue (UAC self-elevation)\n"
+            "  --install --fit        install and fit pages into the printable area\n"
+            "  --install --no-test-page  install without printing a test page\n"
+            "  --uninstall            remove service and queue\n"
+            "  --service              run as the CanonCAPTIPP Windows service\n"
+            "  --console              run in the foreground\n"
+            "  --port <n>             IPP port (default 20631)\n"
+            "  --workdir <path>       spool/log directory\n"
+            "  --worker <path>        external worker instead of the embedded one\n"
+            "  --fit                  fit pages into the LBP-1120 printable area\n"
+            "  --job-timeout <sec>    wait for a job before replying (default 300)\n"
+            "  --status               read CAPT/USB status and exit\n"
+            "  --version              print version\n",
+            kVersion);
+        return 0;
+    }
+    if (showStatus) {
+        std::string output;
+        if (!runStatusCommand(output)) {
+            std::fprintf(stderr, "status query failed\n");
+            return 5;
+        }
+        std::fputs(output.c_str(), stdout);
+        return 0;
+    }
+
     if (service) {
         SERVICE_TABLE_ENTRYW table[] = {
             { const_cast<LPWSTR>(L"CanonCAPTIPP"), serviceMain },
@@ -1058,11 +1723,12 @@ int wmain(int argc, wchar_t** argv) {
         return 0;
     }
 
-    std::printf("CAPT IPP server\n");
+    std::printf("CAPT IPP server %s\n", kVersion);
     std::printf("  port:   %u\n", g_port);
     std::printf("  name:   %s\n", g_printerName.c_str());
     std::printf("  worker: %s\n", narrow(g_workerPath).c_str());
     std::printf("  work:   %s\n", narrow(g_workDir).c_str());
+    std::printf("  fit:    %s\n", g_fitPages ? "on" : "off");
     std::fflush(stdout);
 
     runServer();

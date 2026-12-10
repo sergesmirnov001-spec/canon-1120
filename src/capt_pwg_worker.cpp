@@ -1,4 +1,7 @@
 #define WIN32_LEAN_AND_MEAN
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
 #include <windows.h>
 #include <setupapi.h>
 #include <winioctl.h>
@@ -10,19 +13,44 @@
 #include "libcapt/Protocol/PageParams.hpp"
 #include "libcapt/Utility/BufferedPage.hpp"
 
+#include <algorithm>
 #include <atomic>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <cwctype>
 #include <fstream>
 #include <iostream>
 #include <optional>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
 
 using namespace Capt;
 using namespace std::literals::chrono_literals;
+
+class UsbGlobalLock {
+public:
+    UsbGlobalLock() {
+        handle = CreateMutexW(nullptr, FALSE, L"Global\\CanonCAPTUSB");
+        if (!handle) handle = CreateMutexW(nullptr, FALSE, L"Local\\CanonCAPTUSB");
+        if (handle) {
+            WaitForSingleObject(handle, 60000);
+        }
+    }
+    ~UsbGlobalLock() {
+        if (handle) {
+            ReleaseMutex(handle);
+            CloseHandle(handle);
+        }
+    }
+    UsbGlobalLock(const UsbGlobalLock&) = delete;
+    UsbGlobalLock& operator=(const UsbGlobalLock&) = delete;
+private:
+    HANDLE handle = nullptr;
+};
 
 class DummyStopSource {
 private:
@@ -72,6 +100,92 @@ struct DecodedPage {
     uint32_t colorSpace = 0;
     uint32_t compression = 0;
 };
+
+static bool parsePageRanges(const std::wstring& text, std::set<int>& out) {
+    if (text.empty()) return true;
+    size_t i = 0;
+    while (i < text.size()) {
+        while (i < text.size() && (text[i] == L',' || std::iswspace(text[i]))) ++i;
+        if (i >= text.size()) break;
+        wchar_t* end = nullptr;
+        long first = std::wcstol(text.c_str() + i, &end, 10);
+        if (end == text.c_str() + i || first < 1 || first > 10000) return false;
+        i = static_cast<size_t>(end - text.c_str());
+        long last = first;
+        if (i < text.size() && text[i] == L'-') {
+            ++i;
+            last = std::wcstol(text.c_str() + i, &end, 10);
+            if (end == text.c_str() + i || last < first || last > 10000) return false;
+            i = static_cast<size_t>(end - text.c_str());
+        }
+        for (long page = first; page <= last; ++page) {
+            out.insert(static_cast<int>(page));
+        }
+    }
+    return !out.empty();
+}
+
+// If the PWG already contains only the selected pages (some drivers filter
+// before submission), page numbers can point past the decoded page count.
+// In that case print everything instead of nothing.
+static std::vector<size_t> selectPages(size_t pageCount, const std::set<int>& ranges) {
+    std::vector<size_t> selected;
+    if (ranges.empty() || static_cast<int>(pageCount) < *ranges.rbegin()) {
+        selected.reserve(pageCount);
+        for (size_t i = 0; i < pageCount; ++i) selected.push_back(i);
+        return selected;
+    }
+    for (size_t i = 0; i < pageCount; ++i) {
+        if (ranges.count(static_cast<int>(i + 1)) != 0) selected.push_back(i);
+    }
+    return selected;
+}
+
+// Fit the raster into the LBP-1120 printable area measured from Windows XP
+// captures: 4736 x 6778 at 600 dpi, origin 112/120 on a 4960 x 7015 sheet.
+static bool fitToPrintable(DecodedPage& page) {
+    constexpr uint32_t kTargetWidth = 4736;
+    constexpr uint32_t kTargetHeight = 6778;
+    if (page.width == 0 || page.height == 0) return false;
+
+    const uint32_t srcLine = (page.width + 7) / 8;
+    const uint32_t dstLine = (kTargetWidth + 7) / 8;
+    std::vector<uint8_t> fitted(static_cast<size_t>(dstLine) * kTargetHeight, 0);
+
+    const double scale = std::min(
+        static_cast<double>(kTargetWidth) / page.width,
+        static_cast<double>(kTargetHeight) / page.height);
+    const uint32_t dstWidth = std::max(1u, static_cast<uint32_t>(page.width * scale));
+    const uint32_t dstHeight = std::max(1u, static_cast<uint32_t>(page.height * scale));
+    const uint32_t offsetX = (kTargetWidth - dstWidth) / 2;
+    const uint32_t offsetY = (kTargetHeight - dstHeight) / 2;
+
+    for (uint32_t y = 0; y < dstHeight; ++y) {
+        const uint32_t srcY = static_cast<uint32_t>(
+            static_cast<uint64_t>(y) * page.height / dstHeight);
+        const uint8_t* srcRow = page.bitmap.data() + static_cast<size_t>(srcY) * srcLine;
+        uint8_t* dstRow = fitted.data() + static_cast<size_t>(y + offsetY) * dstLine;
+        for (uint32_t x = 0; x < dstWidth; ++x) {
+            const uint32_t srcX = static_cast<uint32_t>(
+                static_cast<uint64_t>(x) * page.width / dstWidth);
+            if ((srcRow[srcX / 8] & (0x80u >> (srcX & 7))) != 0) {
+                const uint32_t outX = x + offsetX;
+                dstRow[outX / 8] |= static_cast<uint8_t>(0x80u >> (outX & 7));
+            }
+        }
+    }
+
+    page.bitmap = std::move(fitted);
+    page.width = kTargetWidth;
+    page.height = kTargetHeight;
+    page.params.MarginLeft = 112;
+    page.params.MarginTop = 120;
+    page.params.ImageLineSize = static_cast<uint16_t>(dstLine);
+    page.params.ImageLines = static_cast<uint16_t>(kTargetHeight);
+    page.params.PaperWidth = 4960;
+    page.params.PaperHeight = 7015;
+    return true;
+}
 
 static bool decodePackBits(const std::vector<uint8_t>& data, size_t& pos, uint8_t* out, size_t outSize, bool reversed) {
     size_t produced = 0;
@@ -179,6 +293,20 @@ static std::optional<std::vector<DecodedPage>> decodePwg(const std::vector<uint8
             error = "invalid PWG dimensions";
             return std::nullopt;
         }
+        if (page.width > 20000 || page.height > 30000) {
+            error = "PWG dimensions are too large";
+            return std::nullopt;
+        }
+        const uint64_t decodedBytes =
+            static_cast<uint64_t>((page.width + 7) / 8) * page.height;
+        if (decodedBytes > 256ull * 1024 * 1024) {
+            error = "PWG bitmap is too large";
+            return std::nullopt;
+        }
+        if (pages.size() >= 1000) {
+            error = "too many PWG pages";
+            return std::nullopt;
+        }
         if (xdpi != 600 || ydpi != 600) {
             error = "PWG is not 600 dpi";
             return std::nullopt;
@@ -277,7 +405,9 @@ static std::wstring findPrinterPath() {
     return fallback;
 }
 
-static bool printPages(const std::vector<DecodedPage>& pages, const std::wstring& devicePath) {
+static bool printPages(const std::vector<DecodedPage>& pages, const std::wstring& devicePath,
+    const std::set<int>& ranges, bool fit) {
+    UsbGlobalLock usbLock;
     UsbPrintStreambuf transport;
     if (!transport.Open(devicePath.c_str())) {
         std::fprintf(stderr, "cannot open USBPRINT device (Win32 %lu)\n", GetLastError());
@@ -291,7 +421,14 @@ static bool printPages(const std::vector<DecodedPage>& pages, const std::wstring
     try {
         bool reserved = false;
         for (int wait = 0; wait < 300; ++wait) {
-            auto status = printer.GetStatus();
+            ExtendedStatus status;
+            try {
+                status = printer.GetStatus();
+            } catch (const std::exception& e) {
+                std::fprintf(stderr, "status retry: %s\n", e.what());
+                std::this_thread::sleep_for(1s);
+                continue;
+            }
             std::fprintf(stderr, "status basic=0x%02X paper=0x%02X engine=0x%04X\n",
                 static_cast<unsigned>(status.Basic), status.PaperAvailableBits,
                 static_cast<unsigned>(status.Engine));
@@ -338,11 +475,26 @@ static bool printPages(const std::vector<DecodedPage>& pages, const std::wstring
             printer.ReserveUnit();
         }
         printer.ClearError();
+        const std::vector<size_t> selected = selectPages(pages.size(), ranges);
+        if (selected.empty()) {
+            std::fprintf(stderr, "no pages selected\n");
+            return false;
+        }
         std::puts("CAPT_WORKER_PROGRESS 1");
         std::fflush(stdout);
-        for (size_t i = 0; i < pages.size(); ++i) {
-            const DecodedPage& page = pages[i];
-            const unsigned pageNumber = static_cast<unsigned>(i);
+        for (size_t outIndex = 0; outIndex < selected.size(); ++outIndex) {
+            const DecodedPage& source = pages[selected[outIndex]];
+            DecodedPage fitted;
+            const DecodedPage* page = &source;
+            if (fit) {
+                fitted = source;
+                if (!fitToPrintable(fitted)) {
+                    std::fprintf(stderr, "page fit failed\n");
+                    return false;
+                }
+                page = &fitted;
+            }
+            const unsigned pageNumber = static_cast<unsigned>(outIndex);
             std::printf("NATIVE_STREAM_PAGE_BEGIN %u\n", pageNumber);
             std::fflush(stdout);
             for (int attempt = 0; attempt < 3; ++attempt) {
@@ -355,9 +507,9 @@ static bool printPages(const std::vector<DecodedPage>& pages, const std::wstring
                     return false;
                 }
             }
-            MemoryStreambuf raster(const_cast<std::vector<uint8_t>&>(page.bitmap));
-            Compression::ScoaStreambuf scoa(raster, page.params.ImageLineSize, page.params.ImageLines);
-            Utility::BufferedPage buffered(pageNumber, page.params, &scoa);
+            MemoryStreambuf raster(const_cast<std::vector<uint8_t>&>(page->bitmap));
+            Compression::ScoaStreambuf scoa(raster, page->params.ImageLineSize, page->params.ImageLines);
+            Utility::BufferedPage buffered(pageNumber, page->params, &scoa);
             if (!printer.WriteVideoData(buffered.Params, buffered)) {
                 std::fprintf(stderr, "video write failed for page %u\n", pageNumber);
                 return false;
@@ -379,7 +531,7 @@ static bool printPages(const std::vector<DecodedPage>& pages, const std::wstring
         }
         printer.GoOffline();
         printer.ReleaseUnit();
-        std::printf("NATIVE_STREAM_COMPLETED pages=%zu\n", pages.size());
+        std::printf("NATIVE_STREAM_COMPLETED pages=%zu\n", selected.size());
         std::fflush(stdout);
         return true;
     } catch (const std::exception& e) {
@@ -388,21 +540,80 @@ static bool printPages(const std::vector<DecodedPage>& pages, const std::wstring
     }
 }
 
+static int printStatus() {
+    UsbGlobalLock usbLock;
+    std::wstring devicePath = findPrinterPath();
+    if (devicePath.empty()) {
+        std::puts("STATUS device=none");
+        return 5;
+    }
+    UsbPrintStreambuf transport;
+    if (!transport.Open(devicePath.c_str())) {
+        std::printf("STATUS device=open-failed error=%lu\n", GetLastError());
+        return 6;
+    }
+    std::iostream printerStream(&transport);
+    BasicCaptPrinter<DummyStopToken> printer(printerStream);
+    try {
+        auto status = printer.GetStatus();
+        std::printf("STATUS basic=0x%02X paper=0x%02X engine=0x%04X ready=%d\n",
+            static_cast<unsigned>(status.Basic),
+            static_cast<unsigned>(status.PaperAvailableBits),
+            static_cast<unsigned>(status.Engine),
+            status.Ready() ? 1 : 0);
+        std::printf("DEVICE=%ls\n", devicePath.c_str());
+        return 0;
+    } catch (const std::exception& e) {
+        std::printf("STATUS error=%s\n", e.what());
+        return 6;
+    }
+}
+
 int wmain(int argc, wchar_t** argv) {
     std::wstring pwgPath;
+    std::wstring rangeText;
+    bool fit = false;
+    bool status = false;
+    bool dryRun = false;
     for (int i = 1; i < argc; ++i) {
         std::wstring arg = argv[i];
         if (arg == L"--native-pwg-session-stream" && i + 1 < argc) {
             pwgPath = argv[++i];
-            break;
+            continue;
+        }
+        if (arg == L"--page-ranges" && i + 1 < argc) {
+            rangeText = argv[++i];
+            continue;
+        }
+        if (arg == L"--fit") {
+            fit = true;
+            continue;
+        }
+        if (arg == L"--status") {
+            status = true;
+            continue;
+        }
+        if (arg == L"--dry-run") {
+            dryRun = true;
+            continue;
         }
         if (arg.size() > 4 && arg.substr(arg.size() - 4) == L".pwg") {
             pwgPath = arg;
             break;
         }
     }
+    if (status) {
+        return printStatus();
+    }
     if (pwgPath.empty()) {
-        std::fprintf(stderr, "usage: %ls --native-pwg-session-stream file.pwg\n", argv[0]);
+        std::fprintf(stderr, "usage: %ls --native-pwg-session-stream file.pwg [--page-ranges 1-3,5] [--fit] [--dry-run]\n", argv[0]);
+        std::fprintf(stderr, "       %ls --status\n", argv[0]);
+        return 2;
+    }
+
+    std::set<int> ranges;
+    if (!parsePageRanges(rangeText, ranges)) {
+        std::fprintf(stderr, "invalid --page-ranges value\n");
         return 2;
     }
 
@@ -412,6 +623,10 @@ int wmain(int argc, wchar_t** argv) {
         return 3;
     }
     std::vector<uint8_t> data((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+    if (data.size() > 200ull * 1024 * 1024) {
+        std::fprintf(stderr, "PWG file is too large\n");
+        return 3;
+    }
     std::string error;
     auto pages = decodePwg(data, error);
     if (!pages) {
@@ -419,13 +634,32 @@ int wmain(int argc, wchar_t** argv) {
         return 4;
     }
     std::fprintf(stderr, "decoded %zu page(s)\n", pages->size());
+    if (dryRun) {
+        std::vector<size_t> selected = selectPages(pages->size(), ranges);
+        if (selected.empty()) {
+            std::fprintf(stderr, "no pages selected\n");
+            return 4;
+        }
+        if (fit) {
+            for (size_t index : selected) {
+                DecodedPage copy = (*pages)[index];
+                if (!fitToPrintable(copy)) {
+                    std::fprintf(stderr, "page fit failed\n");
+                    return 4;
+                }
+            }
+        }
+        std::printf("DRY_RUN pages=%zu selected=%zu fit=%d\n",
+            pages->size(), selected.size(), fit ? 1 : 0);
+        return 0;
+    }
     std::wstring devicePath = findPrinterPath();
     if (devicePath.empty()) {
         std::fprintf(stderr, "USBPRINT device not found\n");
         return 5;
     }
     std::fwprintf(stderr, L"device: %ls\n", devicePath.c_str());
-    if (!printPages(*pages, devicePath)) {
+    if (!printPages(*pages, devicePath, ranges, fit)) {
         return 6;
     }
     return 0;

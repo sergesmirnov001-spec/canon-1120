@@ -62,6 +62,23 @@ Worker встроен в `capt_ipp_server.exe` как ресурс `RCDATA`. П�
 очередь, печатает тест. Отдельный `capt_pwg_worker.exe` нужен только для
 разработки (через `--worker`).
 
+### Очередь и надёжность
+
+- Задания выполняются **по одному**: один USB-принтер — одно задание,
+  задания не перемешиваются.
+- Поддерживаются копии, `page-ranges` и multi-document jobs
+  (`Create-Job` + несколько `Send-Document`).
+- Состояние задания пишется в
+  `C:\ProgramData\CanonCAPTIPP\jobs\job-N.state`. После перезапуска службы
+  недопечатанное задание помечается `aborted` и **не перепечатывается
+  вслепую**.
+- `printer-state`/`printer-state-reasons` отражают статус CAPT:
+  `media-empty`, `media-jam`, `door-open`, `offline`.
+- `--fit` вписывает страницу в printable area LBP-1120; без флага
+  используется исходная геометрия.
+- `--status` читает CAPT/USB статус, `--version` печатает версию,
+  worker `--dry-run` проверяет PWG без печати.
+
 ### Статус
 
 - LBP-1120: физическая печать подтверждена, включая полный IPP-путь.
@@ -109,7 +126,7 @@ Start-Service Spooler
 
 ## 3. Быстрая установка
 
-1. Скачайте Release `v0.3.0` или соберите проект. Для установки достаточно
+1. Скачайте Release `v0.4.0` или соберите проект. Для установки достаточно
    одного файла `capt_ipp_server.exe`: worker и скрипты установки/удаления
    уже внутри.
 2. Запустите его от имени администратора:
@@ -140,6 +157,15 @@ Start-Service Spooler
 ```powershell
 .\capt_ipp_server.exe --uninstall
 ```
+
+Если документы обрезаются по краям, установите с вписыванием:
+
+```powershell
+.\capt_ipp_server.exe --install --fit
+```
+
+Скрипт `install-ipp-server.ps1` принимает те же опции: `-FitPages`,
+`-NoTestPage`, `-Port`.
 
 Скрипты `scripts/install-ipp-server.ps1` и
 `scripts/uninstall-ipp-server.ps1` оставлены для автоматизации и
@@ -256,6 +282,28 @@ Get-ChildItem 'C:\ProgramData\CanonCAPTIPP' -Filter 'job-*.log' |
 `server.log` содержит IPP-запросы, путь к извлечённому worker, его вывод и
 строки `CAPT_WORKER_*`.
 
+### 5.5. CAPT-статус и версия
+
+```powershell
+& 'C:\Program Files\CanonCAPTIPP\capt_ipp_server.exe' --status
+& 'C:\Program Files\CanonCAPTIPP\capt_ipp_server.exe' --version
+```
+
+`--status` печатает `STATUS basic=... paper=... engine=... ready=...`.
+`printer-state`/`printer-state-reasons` в IPP обновляются по этому же
+статусу.
+
+### 5.6. Состояния заданий
+
+```powershell
+Get-ChildItem 'C:\ProgramData\CanonCAPTIPP\jobs' -Filter '*.state' |
+  Sort-Object LastWriteTime -Descending |
+  Select-Object -First 5
+```
+
+`state=3` — в очереди, `4` — печатается, `7` — отменено, `8` — ошибка,
+`9` — завершено.
+
 ---
 
 ## 6. Обновление
@@ -310,7 +358,7 @@ TheLane не трогает. Чтобы сохранить файлы, испо�
 1. **Служба не запущена** — `Get-Service CanonCAPTIPP`, `Start-Service`.
 2. **Порт не слушается** — `Get-NetTCPConnection -LocalPort 20631`.
 3. **Пустой `printer-uuid`** — установлен старый exe. Пересоберите/скачайте
-   `v0.2.0`, где инициализация выполняется и в service-режиме.
+   `v0.4.0`, где инициализация выполняется и в service-режиме.
 4. **Занятый/битый URL** — удалите старую очередь и WSD-порт:
    ```powershell
    Get-Printer | Where-Object { $_.Name -like 'Canon LBP-810*' } | Remove-Printer -Confirm:$false
@@ -382,7 +430,7 @@ URL.
 ### 8.6. Принтер печатает чёрный лист
 
 Сервер запрашивает только `sgray_8` (8-bit). Если чёрный лист всё равно
-выходит, проверьте, что установлен `v0.2.0`, и удалите старую очередь:
+выходит, проверьте, что установлен `v0.4.0`, и удалите старую очередь:
 она могла быть создана, когда сервер рекламировал `black_1`.
 
 ### 8.7. Нужно вернуть TheLane
@@ -397,6 +445,33 @@ Start-Service CanonCAPTDriver
 службы могут работать одновременно, но печатать в один USB-принтер
 одновременно нельзя: останавливайте нашу службу перед использованием
 TheLane.
+
+### 8.8. После перезапуска службы задание не напечаталось
+
+Это ожидаемо, если задание было в состоянии `printing`: исход неизвестен
+(страница могла выйти частично). Сервер помечает его `aborted` и не
+перепечатывает, чтобы не получить дубль. Проверьте
+`C:\ProgramData\CanonCAPTIPP\jobs\job-N.state` и `server.log`; при
+необходимости отправьте задание заново.
+
+### 8.9. `printer-state=5`, причина `media-empty`
+
+Это не ошибка сервера: CAPT-статус сообщает, что нет бумаги. Загрузите
+лоток; worker продолжит печать сам, если уложится в таймаут задания
+(`--job-timeout`, по умолчанию 300 с). Иначе задание завершится `aborted`,
+и его нужно отправить заново.
+
+### 8.10. Нужно проверить PWG без печати
+
+```powershell
+& 'C:\Program Files\CanonCAPTIPP\capt_ipp_server.exe' --status
+# worker можно запустить вручную:
+& 'C:\ProgramData\CanonCAPTIPP\capt_pwg_worker_<hash>.exe' `
+  --native-pwg-session-stream .\job.pwg --page-ranges 1-3 --dry-run
+```
+
+`--dry-run` декодирует PWG, применяет диапазон страниц и `--fit`, но не
+открывает USB.
 
 ---
 
@@ -488,7 +563,7 @@ Add-Printer -IppURL 'http://127.0.0.1:18632/ipp/print'
 Старые скрипты (`patch-installer-0.0.59.ps1`,
 `finish-clean-install.ps1`, `recover-queue.ps1`, `restore-and-test.ps1`)
 оставлены в репозитории для истории и восстановления. Они не нужны для
-штатной установки `v0.2.0`.
+штатной установки `v0.4.0`.
 
 Если вы используете TheLane:
 

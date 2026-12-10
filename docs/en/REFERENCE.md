@@ -60,11 +60,18 @@ Flags:
 - `--service` — run through SCM (`StartServiceCtrlDispatcher`);
 - `--console` — run as a normal process;
 - `--install` — install the service and queue (self-elevates through UAC);
+- `--install --fit` — install with printable-area fitting;
+- `--install --no-test-page` — install without a test page;
 - `--uninstall` — remove the service, queue and files;
 - `--port <n>` — port (default 20631);
 - `--worker <path>` — external worker instead of the embedded one;
 - `--workdir <path>` — directory for `job-N.pwg`, logs and the extracted worker;
-- `--printer-name <name>` — IPP `printer-name`.
+- `--printer-name <name>` — IPP `printer-name`;
+- `--fit` — fit pages into the LBP-1120 printable area;
+- `--job-timeout <sec>` — how long to wait for a job before replying
+  (default 300);
+- `--status` — read CAPT/USB status and exit;
+- `--version`, `--help` — version/help.
 
 Internal `--install-elevated` / `--uninstall-elevated` flags are used for the
 administrator relaunch.
@@ -384,7 +391,9 @@ into the server as an `RCDATA` resource (id 101). At startup the server:
 1. Finds the resource.
 2. Computes an FNV-1a hash.
 3. Extracts it to `capt_pwg_worker_<hash>.exe` (if absent).
-4. Runs it via `cmd.exe /c ... > job-N.pwg.log 2>&1`.
+4. Runs it directly via `CreateProcessW` with inheritable stdout/stderr
+   redirected to `job-N.pwg.log`.
+5. Removes old `capt_pwg_worker_*.exe` files.
 
 The hash in the filename avoids a conflict with a running worker during an
 update.
@@ -394,6 +403,32 @@ Resources 102 and 103 contain the install and uninstall PowerShell scripts.
 elevated if needed and runs the script with the current exe as `-ServerPath`.
 `--uninstall` does the same with the uninstall script.
 
+### 6.7. Queue, journal and page ranges
+
+- **One print lane**: all jobs go through `printWorkerLoop`; only one worker
+  uses USB at a time. `g_usbMutex` protects print/status inside the process;
+  the named `Global\CanonCAPTUSB` mutex protects across our worker instances.
+- **Durable state**: every job writes `jobs\job-<id>.state` (id, state,
+  copies, pages, bytes, last, enqueued, ranges, doc) atomically via
+  `.tmp` + rename.
+- **Recovery**: on startup `state=4` is marked `aborted` (`job-stopped`)
+  because the print outcome is unknown; it is not reprinted. `state=3` with
+  `last=1` and documents is re-enqueued.
+- **Multi-document**: `Create-Job` + multiple `Send-Document`;
+  `last-document=true` starts the job. An empty final `Send-Document` is
+  accepted when documents already exist.
+- **Page ranges**: `rangeOfInteger` and textual `1-3,5` are normalized to a
+  string and passed to the worker. If the PWG already contains only the
+  selected pages (page number beyond the decoded count), the worker prints
+  all pages instead of none.
+- **Job timeout**: `Print-Job` and the final `Send-Document` wait for
+  completion up to `--job-timeout` (default 300 s) so Windows receives the
+  correct `job-state`; then the current state is returned.
+- **Status**: a background thread every 10 s (when idle) runs
+  `worker --status` and updates `printer-state`/`printer-state-reasons`.
+- **Cleanup**: completed `jobs\*.state` older than 7 days are removed;
+  `server.log` rotates after 5 MB.
+
 ---
 
 ## 7. Worker
@@ -402,7 +437,17 @@ CLI:
 
 ```
 capt_pwg_worker.exe --native-pwg-session-stream <file.pwg>
+                   [--page-ranges 1-3,5] [--fit] [--dry-run]
+capt_pwg_worker.exe --status
 ```
+
+- `--page-ranges` — print only the selected pages;
+- `--fit` — fit into the printable area 4736×6778 (origin 112/120);
+- `--dry-run` — decode/select/fit but do not open USB;
+- `--status` — read CAPT status and exit.
+
+USB access is serialized by the named `Global\CanonCAPTUSB` mutex (with a
+`Local\` fallback), so two of our workers do not read status at the same time.
 
 Flow:
 
@@ -538,4 +583,4 @@ Server build:
 - Installer/service patches (`patch-installer-0.0.59.ps1`,
   `patch-service-name.ps1`) are kept for history.
 
-TheLane is not needed for a normal `v0.2.0` install.
+TheLane is not needed for a normal `v0.4.0` install.

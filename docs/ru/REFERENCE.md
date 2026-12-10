@@ -60,11 +60,18 @@ capt_ipp_server.exe --console  --port 20631 --workdir <temp>
 - `--service` — запуск через SCM (`StartServiceCtrlDispatcher`);
 - `--console` — обычный процесс;
 - `--install` — установить службу и очередь (сам поднимает UAC);
+- `--install --fit` — установить с вписыванием в printable area;
+- `--install --no-test-page` — без тестовой страницы;
 - `--uninstall` — удалить службу, очередь и файлы;
 - `--port <n>` — порт (по умолчанию 20631);
 - `--worker <path>` — внешний worker вместо встроенного;
 - `--workdir <path>` — каталог для `job-N.pwg`, логов и извлечённого worker;
-- `--printer-name <name>` — IPP `printer-name`.
+- `--printer-name <name>` — IPP `printer-name`;
+- `--fit` — вписывать страницы в printable area LBP-1120;
+- `--job-timeout <sec>` — сколько ждать завершения задания перед ответом
+  (по умолчанию 300);
+- `--status` — прочитать CAPT/USB статус и выйти;
+- `--version`, `--help` — версия/справка.
 
 Внутренние флаги `--install-elevated` / `--uninstall-elevated` используются
 для повторного запуска с правами администратора.
@@ -384,7 +391,9 @@ Windows создаёт очередь из `printer-make-and-model`; поэто�
 1. Находит ресурс.
 2. Считает FNV-1a хеш.
 3. Извлекает в `capt_pwg_worker_<hash>.exe` (если файла нет).
-4. Запускает его через `cmd.exe /c ... > job-N.pwg.log 2>&1`.
+4. Запускает его напрямую через `CreateProcessW` с наследуемыми
+   stdout/stderr, перенаправленными в `job-N.pwg.log`.
+5. Удаляет старые `capt_pwg_worker_*.exe`.
 
 Хеш в имени исключает конфликт с запущенным worker при обновлении.
 
@@ -392,6 +401,33 @@ Windows создаёт очередь из `printer-make-and-model`; поэто�
 извлекает скрипт в `%TEMP%\CanonCAPTIPP`, при необходимости перезапускает
 exe с правами администратора и запускает скрипт с текущим exe в
 `-ServerPath`. `--uninstall` делает то же для удаления.
+
+### 6.7. Очередь, журнал и диапазоны страниц
+
+- **Один print lane**: все задания проходят через один поток
+  `printWorkerLoop`; одновременно USB использует только один worker.
+  `g_usbMutex` защищает печать и статус внутри процесса, именованный
+  мьютекс `Global\CanonCAPTUSB` — между экземплярами нашего worker.
+- **Durable state**: каждый job пишет
+  `jobs\job-<id>.state` (id, state, copies, pages, bytes, last, enqueued,
+  ranges, doc). Запись атомарная (`.tmp` + rename).
+- **Recovery**: при старте `state=4` помечается `aborted`
+  (`job-stopped`), потому что исход печати неизвестен; повторной печати
+  нет. `state=3` с `last=1` и документами ставится обратно в очередь.
+- **Multi-document**: `Create-Job` + несколько `Send-Document`;
+  `last-document=true` запускает задание. Пустой финальный
+  `Send-Document` допустим, если документы уже есть.
+- **Page ranges**: `rangeOfInteger` и текстовый `1-3,5`
+  нормализуются в строку и передаются worker’у. Если PWG уже содержит
+  только выбранные страницы (номер за пределами decoded count), worker
+  печатает все страницы, а не ноль.
+- **Job timeout**: `Print-Job` и финальный `Send-Document` ждут завершения
+  до `--job-timeout` (по умолчанию 300 с), чтобы Windows получила
+  корректный `job-state`; затем возвращается текущее состояние.
+- **Статус**: фоновый поток раз в 10 с (когда нет печати) запускает
+  `worker --status` и обновляет `printer-state`/`printer-state-reasons`.
+- **Cleanup**: `jobs\*.state` старше 7 дней для завершённых заданий
+  удаляются; `server.log` ротируется после 5 МБ.
 
 ---
 
@@ -401,7 +437,18 @@ CLI:
 
 ```
 capt_pwg_worker.exe --native-pwg-session-stream <file.pwg>
+                   [--page-ranges 1-3,5] [--fit] [--dry-run]
+capt_pwg_worker.exe --status
 ```
+
+- `--page-ranges` — печатать только выбранные страницы;
+- `--fit` — вписать в printable area 4736×6778 (origin 112/120);
+- `--dry-run` — декодировать/выбрать/вписать, но не открывать USB;
+- `--status` — прочитать CAPT-статус и выйти.
+
+USB-доступ сериализуется именованным мьютексом `Global\CanonCAPTUSB`
+(с fallback на `Local\`), поэтому два наших worker’а не будут читать
+статус одновременно.
 
 Поток:
 
@@ -537,4 +584,4 @@ cmake --build build --config Release
 - Патчи installer/service (`patch-installer-0.0.59.ps1`,
   `patch-service-name.ps1`) оставлены для истории.
 
-Для штатной работы `v0.2.0` TheLane не нужен.
+Для штатной работы `v0.4.0` TheLane не нужен.
