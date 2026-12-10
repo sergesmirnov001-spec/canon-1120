@@ -1,7 +1,7 @@
-# Canon LBP-1120 on Windows 11 x64 — complete installation guide
+# Canon-1120 on Windows 11 x64 — complete installation guide
 
 Document revision: 2026-12-10.
-Tested on: Canon LASER SHOT LBP-1120, Windows 11 x64 (10.0.22631),
+Tested on: Canon-1120, Windows 11 x64 (10.0.22631),
 USB `VID_04A9&PID_262B`.
 
 ---
@@ -19,7 +19,7 @@ Application (WordCraft, Word, Notepad, ...)
   -> capt_ipp_server.exe        (service CanonCAPTIPP)
   -> embedded worker            (PWG Raster -> 1-bit -> SCoA -> CAPT v1)
   -> usbprint.sys
-  -> Canon LBP-1120 (USB)
+  -> Canon-1120 (USB)
 ```
 
 Components:
@@ -29,7 +29,7 @@ Components:
 | `capt_ipp_server.exe` | `C:\Program Files\CanonCAPTIPP` | IPP server, job queue, Windows service |
 | worker | inside `capt_ipp_server.exe` | Extracted to `C:\ProgramData\CanonCAPTIPP\capt_pwg_worker_<hash>.exe` |
 | `CanonCAPTIPP` | Windows service | Automatic start, LocalSystem, port 20631 |
-| `Canon LBP-1120` | Windows queue | `Microsoft IPP Class Driver` |
+| `Canon-1120` | Windows queue | `Microsoft IPP Class Driver` |
 
 TheLane is not required. If it remains from an old installation, remove it
 with `scripts/remove-legacy-service.ps1`.
@@ -73,19 +73,18 @@ only for development (`--worker`).
   and is **not reprinted blindly**.
 - `printer-state`/`printer-state-reasons` reflect CAPT status:
   `media-empty`, `media-jam`, `door-open`, `offline`.
-- `--fit` fits the page into the LBP-1120 printable area; without it the
+- `--fit` fits the page into the Canon-1120 printable area; without it the
   original geometry is used.
 - `--status` reads CAPT/USB status, `--version` prints the version, and the
   worker `--dry-run` validates a PWG without printing.
 
 ### Status
 
-- LBP-1120: physical printing confirmed, including the full IPP path.
+- Canon-1120: physical printing confirmed, including the full IPP path.
 - Direct `libcapt` test printed an A4 600 dpi page.
 - IPP queue is created, `PrinterStatus=Normal`, `job-state=completed`,
   `PagesPrinted=1`.
 
-- CAPT v2 (LBP-2900/3000/3010/3100/6000) is **not supported**.
 
 ---
 
@@ -96,7 +95,7 @@ only for development (`--worker`).
 - Windows 11 x64, full installation (Print Spooler and
   `Microsoft IPP Class Driver` are required).
 - Administrator rights.
-- Canon LBP-1120 connected over USB.
+- Canon-1120 connected over USB.
 - `USB Printing Support` (`usbprint.sys`) in Device Manager.
 - Running `Spooler` service.
 
@@ -112,7 +111,7 @@ Expected:
 
 - `Spooler` — `Running`;
 - the `Microsoft IPP Class Driver` is present;
-- `Canon LASER SHOT LBP-1120` — `OK`.
+- `Canon-1120` — `OK`.
 
 If the spooler is disabled:
 
@@ -125,7 +124,7 @@ Start-Service Spooler
 
 ## 3. Quick install
 
-1. Download Release `v0.5.0` or build the project. A single
+1. Download Release `v0.5.1` or build the project. A single
    `capt_ipp_server.exe` is enough: the worker and install/uninstall scripts
    are embedded.
 2. Run it as Administrator:
@@ -143,7 +142,7 @@ Start-Service Spooler
    5. Sends an IPP `Get-Printer-Attributes` request and verifies that
       `printer-uuid` is a valid UUID.
    6. Removes old Canon queues and their WSD ports.
-   7. Creates the `Canon LBP-1120` queue via
+   7. Creates the `Canon-1120` queue via
       `Add-Printer -IppURL http://127.0.0.1:20631/ipp/print`.
    8. Sets it as the default printer.
    9. Prints a test page.
@@ -186,8 +185,8 @@ Copy-Item .\capt_ipp_server.exe 'C:\Program Files\CanonCAPTIPP\'
 
 New-Service -Name CanonCAPTIPP `
   -BinaryPathName '"C:\Program Files\CanonCAPTIPP\capt_ipp_server.exe" --service --port 20631 --workdir "C:\ProgramData\CanonCAPTIPP"' `
-  -DisplayName 'Canon CAPT IPP Print Server (LBP-1120)' `
-  -Description 'Local IPP bridge for Canon LBP-1120 CAPT printers' `
+  -DisplayName 'Canon CAPT IPP Print Server (Canon-1120)' `
+  -Description 'Local IPP bridge for Canon-1120 CAPT printers' `
   -StartupType Automatic
 
 Start-Service CanonCAPTIPP
@@ -203,21 +202,21 @@ Add-Printer -IppURL 'http://127.0.0.1:20631/ipp/print'
 ```
 
 Windows creates the queue from the IPP `printer-make-and-model` attribute:
-`Canon LBP-1120`. The queue description comes from `printer-info`:
-`Canon LBP-1120 CAPT IPP`.
+`Canon-1120`. The queue description comes from `printer-info`:
+`Canon-1120 CAPT IPP`.
 
 If a queue with that name already exists, Windows may create
-`Canon LBP-1120 (copy 1)`. Remove old queues first:
+`Canon-1120 (copy 1)`. Remove old queues first:
 
 ```powershell
-Get-Printer | Where-Object { $_.Name -like 'Canon LBP-1120*' } |
+Get-Printer | Where-Object { $_.Name -like 'Canon-1120*' } |
   Remove-Printer -Confirm:$false
 ```
 
 ### 4.3. Default printer
 
 ```powershell
-(New-Object -ComObject WScript.Network).SetDefaultPrinter('Canon LBP-1120')
+(New-Object -ComObject WScript.Network).SetDefaultPrinter('Canon-1120')
 ```
 
 ---
@@ -251,10 +250,10 @@ with “WSD/IPP printer is not available”. That means an old or incorrect
 ### 5.3. Queue and test print
 
 ```powershell
-Get-Printer -Name 'Canon LBP-1120'
-"hello 1120" | Out-Printer -Name 'Canon LBP-1120'
+Get-Printer -Name 'Canon-1120'
+"hello 1120" | Out-Printer -Name 'Canon-1120'
 Start-Sleep 20
-Get-PrintJob -PrinterName 'Canon LBP-1120'
+Get-PrintJob -PrinterName 'Canon-1120'
 ```
 
 Success:
@@ -349,10 +348,10 @@ Causes and fixes:
 1. **Service is not running** — `Get-Service CanonCAPTIPP`, `Start-Service`.
 2. **Port is not listening** — `Get-NetTCPConnection -LocalPort 20631`.
 3. **Empty `printer-uuid`** — an old exe is installed. Rebuild/download
-   `v0.5.0`, where initialization also runs in service mode.
+   `v0.5.1`, where initialization also runs in service mode.
 4. **Stale URL/port** — remove the old queue and WSD port:
    ```powershell
-   Get-Printer | Where-Object { $_.Name -like 'Canon LBP-1120*' } | Remove-Printer -Confirm:$false
+   Get-Printer | Where-Object { $_.Name -like 'Canon-1120*' } | Remove-Printer -Confirm:$false
    Get-PrinterPort | Where-Object { $_.Name -like 'WSD-*' } | Remove-PrinterPort
    Restart-Service Spooler
    ```
@@ -361,7 +360,7 @@ Causes and fixes:
 ### 8.2. Queue exists but jobs do not move
 
 ```powershell
-Get-PrintJob -PrinterName 'Canon LBP-1120'
+Get-PrintJob -PrinterName 'Canon-1120'
 Get-Content 'C:\ProgramData\CanonCAPTIPP\server.log' -Tail 80
 ```
 
@@ -420,7 +419,7 @@ new URL.
 ### 8.6. Printer outputs a black page
 
 The server requests only `sgray_8` (8-bit). If a black page still appears,
-make sure `v0.5.0` is installed and remove the old queue: it may have been
+make sure `v0.5.1` is installed and remove the old queue: it may have been
 created when the server advertised `black_1`.
 
 ### 8.7. A job disappeared after a service restart
@@ -485,7 +484,7 @@ Remove the test queue and stop the console server afterwards.
 
 ## 10. How a job is processed
 
-1. An application prints to `Canon LBP-1120`.
+1. An application prints to `Canon-1120`.
 2. The spooler and `Microsoft IPP Class Driver` produce PWG Raster
    (`image/pwg-raster`, 8-bit sGray).
 3. `capt_ipp_server.exe` accepts `Print-Job` or `Create-Job` +
@@ -512,7 +511,7 @@ Supported IPP operations:
 
 ## 11. Limitations and security
 
-- CAPT v1: LBP-1120 only.
+- CAPT v1: Canon-1120 only.
 - A4/Letter, 600 dpi, 1-bit, simplex.
 - `image/pwg-raster` only; XPS/PDF are not accepted directly.
 - One printer per server instance.

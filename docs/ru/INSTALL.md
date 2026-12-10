@@ -1,7 +1,7 @@
-# Canon LBP-1120 на Windows 11 x64 — полное руководство по установке
+# Canon-1120 на Windows 11 x64 — полное руководство по установке
 
 Ревизия документа: 2026-12-10.
-Проверено на: Canon LASER SHOT LBP-1120, Windows 11 x64 (10.0.22631),
+Проверено на: Canon-1120, Windows 11 x64 (10.0.22631),
 USB `VID_04A9&PID_262B`.
 
 ---
@@ -19,7 +19,7 @@ Application (WordCraft, Word, Notepad, ...)
   -> capt_ipp_server.exe        (служба CanonCAPTIPP)
   -> встроенный worker          (PWG Raster -> 1-bit -> SCoA -> CAPT v1)
   -> usbprint.sys
-  -> Canon LBP-1120 (USB)
+  -> Canon-1120 (USB)
 ```
 
 Компоненты:
@@ -29,7 +29,7 @@ Application (WordCraft, Word, Notepad, ...)
 | `capt_ipp_server.exe` | `C:\Program Files\CanonCAPTIPP` | IPP-сервер, очередь заданий, служба Windows |
 | worker | внутри `capt_ipp_server.exe` | Извлекается в `C:\ProgramData\CanonCAPTIPP\capt_pwg_worker_<hash>.exe` |
 | `CanonCAPTIPP` | Служба Windows | Автозапуск, LocalSystem, порт 20631 |
-| `Canon LBP-1120` | Очередь Windows | Драйвер `Microsoft IPP Class Driver` |
+| `Canon-1120` | Очередь Windows | Драйвер `Microsoft IPP Class Driver` |
 
 TheLane не требуется. Если он остался от старой установки, удалите его
 скриптом `scripts/remove-legacy-service.ps1`.
@@ -73,19 +73,18 @@ Worker встроен в `capt_ipp_server.exe` как ресурс `RCDATA`. П�
   вслепую**.
 - `printer-state`/`printer-state-reasons` отражают статус CAPT:
   `media-empty`, `media-jam`, `door-open`, `offline`.
-- `--fit` вписывает страницу в printable area LBP-1120; без флага
+- `--fit` вписывает страницу в printable area Canon-1120; без флага
   используется исходная геометрия.
 - `--status` читает CAPT/USB статус, `--version` печатает версию,
   worker `--dry-run` проверяет PWG без печати.
 
 ### Статус
 
-- LBP-1120: физическая печать подтверждена, включая полный IPP-путь.
+- Canon-1120: физическая печать подтверждена, включая полный IPP-путь.
 - Прямой тест `libcapt` (PBM) напечатал страницу A4 600 dpi.
 - IPP-очередь создаётся, `PrinterStatus=Normal`, `job-state=completed`,
   `PagesPrinted=1`.
 
-- CAPT v2 (LBP-2900/3000/3010/3100/6000) **не поддерживается**.
 
 ---
 
@@ -96,7 +95,7 @@ Worker встроен в `capt_ipp_server.exe` как ресурс `RCDATA`. П�
 - Windows 11 x64, полная сборка (нужны Print Spooler и
   `Microsoft IPP Class Driver`).
 - Права администратора.
-- Canon LBP-1120, подключённый по USB.
+- Canon-1120, подключённый по USB.
 - Устройство `USB Printing Support` (`usbprint.sys`) в Диспетчере устройств.
 - Служба `Spooler` работает.
 
@@ -112,7 +111,7 @@ Get-PnpDevice -Class USB | Where-Object { $_.InstanceId -like '*VID_04A9&PID_262
 
 - `Spooler` — `Running`;
 - драйвер `Microsoft IPP Class Driver` присутствует;
-- устройство `Canon LASER SHOT LBP-1120` — `OK`.
+- устройство `Canon-1120` — `OK`.
 
 Если `Spooler` отключён:
 
@@ -125,7 +124,7 @@ Start-Service Spooler
 
 ## 3. Быстрая установка
 
-1. Скачайте Release `v0.5.0` или соберите проект. Для установки достаточно
+1. Скачайте Release `v0.5.1` или соберите проект. Для установки достаточно
    одного файла `capt_ipp_server.exe`: worker и скрипты установки/удаления
    уже внутри.
 2. Запустите его от имени администратора:
@@ -143,7 +142,7 @@ Start-Service Spooler
    5. Сделает IPP-запрос `Get-Printer-Attributes` и проверит, что
       `printer-uuid` — валидный UUID.
    6. Удалит старые Canon-очереди и их WSD-порты.
-   7. Создаст очередь `Canon LBP-1120` через
+   7. Создаст очередь `Canon-1120` через
       `Add-Printer -IppURL http://127.0.0.1:20631/ipp/print`.
    8. Назначит её принтером по умолчанию.
    9. Напечатает тестовую страницу.
@@ -186,8 +185,8 @@ Copy-Item .\capt_ipp_server.exe 'C:\Program Files\CanonCAPTIPP\'
 
 New-Service -Name CanonCAPTIPP `
   -BinaryPathName '"C:\Program Files\CanonCAPTIPP\capt_ipp_server.exe" --service --port 20631 --workdir "C:\ProgramData\CanonCAPTIPP"' `
-  -DisplayName 'Canon CAPT IPP Print Server (LBP-1120)' `
-  -Description 'Local IPP bridge for Canon LBP-1120 CAPT printers' `
+  -DisplayName 'Canon CAPT IPP Print Server (Canon-1120)' `
+  -Description 'Local IPP bridge for Canon-1120 CAPT printers' `
   -StartupType Automatic
 
 Start-Service CanonCAPTIPP
@@ -203,21 +202,21 @@ Add-Printer -IppURL 'http://127.0.0.1:20631/ipp/print'
 ```
 
 Windows создаст очередь с именем из IPP-атрибута
-`printer-make-and-model` — `Canon LBP-1120`. Описание очереди берётся из
-`printer-info` — `Canon LBP-1120 CAPT IPP`.
+`printer-make-and-model` — `Canon-1120`. Описание очереди берётся из
+`printer-info` — `Canon-1120 CAPT IPP`.
 
 Если очередь с таким именем уже существует, Windows может создать
-`Canon LBP-1120 (копия 1)`. Старые очереди лучше удалить:
+`Canon-1120 (копия 1)`. Старые очереди лучше удалить:
 
 ```powershell
-Get-Printer | Where-Object { $_.Name -like 'Canon LBP-1120*' } |
+Get-Printer | Where-Object { $_.Name -like 'Canon-1120*' } |
   Remove-Printer -Confirm:$false
 ```
 
 ### 4.3. Принтер по умолчанию
 
 ```powershell
-(New-Object -ComObject WScript.Network).SetDefaultPrinter('Canon LBP-1120')
+(New-Object -ComObject WScript.Network).SetDefaultPrinter('Canon-1120')
 ```
 
 ---
@@ -256,10 +255,10 @@ Add-Type -AssemblyName System.Net.Http
 ### 5.3. Очередь и тестовая печать
 
 ```powershell
-Get-Printer -Name 'Canon LBP-1120'
-"hello 1120" | Out-Printer -Name 'Canon LBP-1120'
+Get-Printer -Name 'Canon-1120'
+"hello 1120" | Out-Printer -Name 'Canon-1120'
 Start-Sleep 20
-Get-PrintJob -PrinterName 'Canon LBP-1120'
+Get-PrintJob -PrinterName 'Canon-1120'
 ```
 
 Успех:
@@ -356,10 +355,10 @@ Start-Service CanonCAPTIPP
 1. **Служба не запущена** — `Get-Service CanonCAPTIPP`, `Start-Service`.
 2. **Порт не слушается** — `Get-NetTCPConnection -LocalPort 20631`.
 3. **Пустой `printer-uuid`** — установлен старый exe. Пересоберите/скачайте
-   `v0.5.0`, где инициализация выполняется и в service-режиме.
+   `v0.5.1`, где инициализация выполняется и в service-режиме.
 4. **Занятый/битый URL** — удалите старую очередь и WSD-порт:
    ```powershell
-   Get-Printer | Where-Object { $_.Name -like 'Canon LBP-1120*' } | Remove-Printer -Confirm:$false
+   Get-Printer | Where-Object { $_.Name -like 'Canon-1120*' } | Remove-Printer -Confirm:$false
    Get-PrinterPort | Where-Object { $_.Name -like 'WSD-*' } | Remove-PrinterPort
    Restart-Service Spooler
    ```
@@ -368,7 +367,7 @@ Start-Service CanonCAPTIPP
 ### 8.2. Очередь есть, но задания не уходят
 
 ```powershell
-Get-PrintJob -PrinterName 'Canon LBP-1120'
+Get-PrintJob -PrinterName 'Canon-1120'
 Get-Content 'C:\ProgramData\CanonCAPTIPP\server.log' -Tail 80
 ```
 
@@ -428,7 +427,7 @@ URL.
 ### 8.6. Принтер печатает чёрный лист
 
 Сервер запрашивает только `sgray_8` (8-bit). Если чёрный лист всё равно
-выходит, проверьте, что установлен `v0.5.0`, и удалите старую очередь:
+выходит, проверьте, что установлен `v0.5.1`, и удалите старую очередь:
 она могла быть создана, когда сервер рекламировал `black_1`.
 
 ### 8.7. После перезапуска службы задание не напечаталось
@@ -502,7 +501,7 @@ Add-Printer -IppURL 'http://127.0.0.1:18632/ipp/print'
 
 ## 10. Как обрабатывается задание
 
-1. Приложение печатает в очередь `Canon LBP-1120`.
+1. Приложение печатает в очередь `Canon-1120`.
 2. Спулер и `Microsoft IPP Class Driver` формируют PWG Raster
    (`image/pwg-raster`, 8-bit sGray).
 3. `capt_ipp_server.exe` принимает `Print-Job` или
@@ -529,7 +528,7 @@ Add-Printer -IppURL 'http://127.0.0.1:18632/ipp/print'
 
 ## 11. Ограничения и безопасность
 
-- CAPT v1: LBP-1120 only.
+- CAPT v1: Canon-1120 only.
 - A4/Letter, 600 dpi, 1-bit, simplex.
 - Только `image/pwg-raster`; XPS/PDF напрямую не принимаются.
 - Один принтер на экземпляр сервера.

@@ -26,7 +26,7 @@ $logFile = Join-Path $env:TEMP 'CanonCAPTIPP-uninstall.log'
 
 function Remove-CanonQueues {
     $targets = @(Get-Printer | Where-Object {
-        $_.Name -like 'Canon LBP-1120*'
+        $_.Name -like 'Canon*' -and $_.DriverName -eq 'Microsoft IPP Class Driver'
     })
     $ports = @()
     foreach ($printer in $targets) {

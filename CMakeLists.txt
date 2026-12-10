@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(canon_lbp_1120 LANGUAGES CXX)
+project(canon_1120 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)

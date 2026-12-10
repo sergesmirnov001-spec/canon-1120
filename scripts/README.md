@@ -2,11 +2,11 @@
 
 Все скрипты рассчитаны на **elevated PowerShell**.
 
-## v0.5.0
+## v0.5.1
 
 | Скрипт | Назначение |
 |---|---|
-| `install-ipp-server.ps1` | Установить `capt_ipp_server.exe` как службу `CanonCAPTIPP`, создать очередь `Canon LBP-1120`, проверить `printer-uuid`, напечатать тест. Опции: `-Port`, `-FitPages`, `-NoTestPage`, `-WorkerPath`. |
+| `install-ipp-server.ps1` | Установить `capt_ipp_server.exe` как службу `CanonCAPTIPP`, создать очередь `Canon-1120`, проверить `printer-uuid`, напечатать тест. Опции: `-Port`, `-FitPages`, `-NoTestPage`, `-WorkerPath`. |
 | `uninstall-ipp-server.ps1` | Удалить службу, очередь, WSD-порт и файлы. |
 
 Обычная установка — одним exe:

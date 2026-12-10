@@ -1,4 +1,4 @@
-// Local IPP print service for Canon LBP-1120.
+// Local IPP print service for Canon-1120.
 //
 // Receives PWG Raster from Microsoft IPP Class Driver, runs
 // capt_pwg_worker.exe, and reports correct job/page counts back to Windows.
@@ -49,12 +49,12 @@ using Clock = std::chrono::steady_clock;
 // Globals
 // ---------------------------------------------------------------------------
 
-static constexpr const char* kVersion = "0.5.0";
+static constexpr const char* kVersion = "0.5.1";
 
 static std::atomic<bool> g_stop{false};
 static std::atomic<int> g_nextJob{1};
 static uint16_t g_port = 20631;
-static std::string g_printerName = "Canon LBP-1120 IPP";
+static std::string g_printerName = "Canon-1120 IPP";
 static std::wstring g_workerPath;
 static std::wstring g_workDir;
 static Clock::time_point g_startTime = Clock::now();
@@ -456,10 +456,10 @@ static void addPrinterAttributes(IppBuilder& b) {
     b.str(0x44, "uri-security-supported", "none");
     b.str(0x44, "uri-authentication-supported", "none");
     b.str(0x42, "printer-name", g_printerName);
-    b.str(0x41, "printer-info", "Canon LBP-1120 CAPT IPP");
-    b.str(0x41, "printer-make-and-model", "Canon LBP-1120");
+    b.str(0x41, "printer-info", "Canon-1120 CAPT IPP");
+    b.str(0x41, "printer-make-and-model", "Canon-1120");
     b.str(0x41, "printer-location", "Local USB via CAPT IPP, port " + std::to_string(g_port));
-    b.str(0x41, "printer-device-id", "MFG:Canon;MDL:LBP-1120;CMD:CAPT;SN:CAPTIPP-" + std::to_string(g_port) + ";");
+    b.str(0x41, "printer-device-id", "MFG:Canon;MDL:Canon-1120;CMD:CAPT;SN:CAPTIPP-" + std::to_string(g_port) + ";");
     b.str(0x41, "printer-firmware-version", kVersion);
     b.enumeration("printer-state", g_printerState.load());
     {
@@ -1675,7 +1675,7 @@ int wmain(int argc, wchar_t** argv) {
     // Stable printer UUID from the machine/port.
     char uuid[64]{};
     std::snprintf(uuid, sizeof(uuid), "00000000-0000-4000-8000-%012llx",
-        static_cast<unsigned long long>(std::hash<std::string>{}("CanonLBP1120" + std::to_string(g_port))) & 0xFFFFFFFFFFFFull);
+        static_cast<unsigned long long>(std::hash<std::string>{}("Canon1120" + std::to_string(g_port))) & 0xFFFFFFFFFFFFull);
     g_uuid = uuid;
 
     if (showVersion) {
@@ -1694,7 +1694,7 @@ int wmain(int argc, wchar_t** argv) {
             "  --port <n>             IPP port (default 20631)\n"
             "  --workdir <path>       spool/log directory\n"
             "  --worker <path>        external worker instead of the embedded one\n"
-            "  --fit                  fit pages into the LBP-1120 printable area\n"
+            "  --fit                  fit pages into the Canon-1120 printable area\n"
             "  --job-timeout <sec>    wait for a job before replying (default 300)\n"
             "  --status               read CAPT/USB status and exit\n"
             "  --version              print version\n",

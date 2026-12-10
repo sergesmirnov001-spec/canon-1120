@@ -1,7 +1,7 @@
 #Requires -RunAsAdministrator
 <#
 .SYNOPSIS
-    Installs the standalone Canon CAPT IPP print server for LBP-1120.
+    Installs the standalone Canon CAPT IPP print server for Canon-1120.
 
 .DESCRIPTION
     Copies capt_ipp_server.exe and capt_pwg_worker.exe, registers the
@@ -99,7 +99,7 @@ function Invoke-IppProbe([int]$PortNumber) {
 
 function Remove-CanonQueues {
     $targets = @(Get-Printer | Where-Object {
-        $_.Name -like 'Canon LBP-1120*'
+        $_.Name -like 'Canon*' -and $_.DriverName -eq 'Microsoft IPP Class Driver'
     })
     $ports = @()
     foreach ($printer in $targets) {
@@ -166,8 +166,8 @@ if ($FitPages) {
 }
 $binPath += ' --workdir "' + $workDir + '"'
 New-Service -Name $serviceName -BinaryPathName $binPath `
-    -DisplayName 'Canon CAPT IPP Print Server (LBP-1120)' `
-    -Description 'Local IPP bridge for Canon LBP-1120 CAPT printers' `
+    -DisplayName 'Canon-1120 IPP Print Server' `
+    -Description 'Local IPP bridge for Canon-1120' `
     -StartupType Automatic | Out-Null
 Start-Service $serviceName
 
@@ -220,7 +220,7 @@ if (!$NoTestPage) {
     Write-Step 'Printing a test page'
     Get-PrintJob -PrinterName $printer.Name -ErrorAction SilentlyContinue |
         Remove-PrintJob -ErrorAction SilentlyContinue
-    "Canon LBP-1120 standalone IPP test`r`n$(Get-Date -Format o)`r`n" |
+    "Canon-1120 standalone IPP test`r`n$(Get-Date -Format o)`r`n" |
         Out-Printer -Name $printer.Name
 
     $deadline = (Get-Date).AddSeconds(90)

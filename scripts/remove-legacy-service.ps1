@@ -6,7 +6,7 @@
 .DESCRIPTION
     Stops and deletes the CanonCAPTDriver service, removes its program/data
     directories, installer temp directories and startup tasks. The current
-    CanonCAPTIPP service and the Canon LBP-1120 queue are not touched.
+    CanonCAPTIPP service and the Canon-1120 queue are not touched.
 #>
 
 $ErrorActionPreference = 'Stop'

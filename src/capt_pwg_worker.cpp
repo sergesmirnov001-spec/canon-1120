@@ -141,7 +141,7 @@ static std::vector<size_t> selectPages(size_t pageCount, const std::set<int>& ra
     return selected;
 }
 
-// Fit the raster into the LBP-1120 printable area measured from Windows XP
+// Fit the raster into the Canon-1120 printable area measured from Windows XP
 // captures: 4736 x 6778 at 600 dpi, origin 112/120 on a 4960 x 7015 sheet.
 static bool fitToPrintable(DecodedPage& page) {
     constexpr uint32_t kTargetWidth = 4736;

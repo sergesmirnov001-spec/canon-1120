@@ -1,6 +1,6 @@
-# Canon LBP-1120 — Windows 11 x64
+# Canon-1120 — Windows 11 x64
 
-Локальный IPP-мост для Canon **LBP-1120** (CAPT v1). Без TheLane, без
+Локальный IPP-мост для **Canon-1120** (CAPT v1). Без TheLane, без
 собственного INF-драйвера и без kernel-mode кода.
 
 ```
@@ -10,7 +10,7 @@ Application
   -> http://127.0.0.1:20631/ipp/print
   -> capt_ipp_server.exe (служба CanonCAPTIPP)
   -> CAPT v1 -> usbprint.sys
-  -> Canon LBP-1120 (USB)
+  -> Canon-1120 (USB)
 ```
 
 ## Как это работает (простыми словами)
@@ -27,18 +27,18 @@ Windows `Microsoft IPP Class Driver`. Наша программа изображ
 - **`capt_ipp_server.exe`** — «принтер» на другом конце провода. Принимает
   PWG, складывает задания в очередь и отвечает драйверу на языке IPP.
 - **`capt_pwg_worker.exe`** — второй переводчик. Переводит PWG в **CAPT v1** —
-  родной язык Canon LBP-1120.
+  родной язык Canon-1120.
 - **`usbprint.sys`** — курьер USB. Это драйвер Microsoft, который передаёт
   готовые байты в принтер.
 
 ### Что происходит при печати
 
-1. Приложение отправляет документ в очередь `Canon LBP-1120`.
+1. Приложение отправляет документ в очередь `Canon-1120`.
 2. Спулер Windows и `Microsoft IPP Class Driver` рисуют страницы в PWG Raster.
 3. WSD/IPP-порт отправляет HTTP-запрос на `127.0.0.1:20631`.
 4. `capt_ipp_server.exe` принимает задание, сохраняет PWG и ставит его в очередь.
 5. `capt_pwg_worker.exe` декодирует PWG → 1-bit → SCoA → CAPT v1.
-6. `usbprint.sys` передаёт CAPT-команды по USB в LBP-1120.
+6. `usbprint.sys` передаёт CAPT-команды по USB в Canon-1120.
 7. Сервер сообщает Windows `job-state=completed`, когда страница реально ушла.
 
 ### Кто за что отвечает
@@ -78,7 +78,7 @@ Windows `Microsoft IPP Class Driver`. Наша программа изображ
   недопечатанное задание не перепечатывается вслепую.
 - CAPT-статус в `printer-state` / `printer-state-reasons`:
   `media-empty`, `media-jam`, `door-open`, `offline`.
-- `--fit` — вписывание страницы в printable area LBP-1120.
+- `--fit` — вписывание страницы в printable area Canon-1120.
 - Диагностика: `--status`, `--version`, worker `--dry-run`,
   `--job-timeout`, ротация `server.log`, очистка старых job/worker.
 
@@ -91,7 +91,7 @@ Windows `Microsoft IPP Class Driver`. Наша программа изображ
 ```
 
 exe сам запросит UAC, создаст службу `CanonCAPTIPP`, очередь
-**`Canon LBP-1120`**, назначит её принтером по умолчанию и напечатает тест.
+**`Canon-1120`**, назначит её принтером по умолчанию и напечатает тест.
 
 Опции установки:
 
@@ -104,8 +104,8 @@ exe сам запросит UAC, создаст службу `CanonCAPTIPP`, о�
 
 ```powershell
 Get-Service CanonCAPTIPP
-Get-Printer -Name 'Canon LBP-1120'
-"hello 1120" | Out-Printer -Name 'Canon LBP-1120'
+Get-Printer -Name 'Canon-1120'
+"hello 1120" | Out-Printer -Name 'Canon-1120'
 ```
 
 Диагностика:
@@ -165,12 +165,12 @@ cmake --build build --config Release
 
 Выход: `build\Release\capt_ipp_server.exe` (worker встроен).
 
-Исходники: `canon-1120-v0.5.0-source.zip` в Release — весь код, CMake,
+Исходники: `canon-1120-v0.5.1-source.zip` в Release — весь код, CMake,
 libcapt и документация.
 
 ## Ограничения
 
-- Только Canon LBP-1120 (`USB\VID_04A9&PID_262B`).
+- Только Canon-1120 (`USB\VID_04A9&PID_262B`).
 - CAPT v1, A4/Letter, 600 dpi, 1-bit, simplex.
 - Только `image/pwg-raster`; XPS/PDF напрямую не принимаются.
 - Один принтер на экземпляр сервера.
@@ -181,7 +181,7 @@ libcapt и документация.
 
 ## English (short)
 
-Local IPP bridge for Canon **LBP-1120** on Windows 11 x64. No TheLane, no
+Local IPP bridge for **Canon-1120** on Windows 11 x64. No TheLane, no
 custom INF driver, no kernel-mode code.
 
 Windows' inbox **Microsoft IPP Class Driver** is the actual printer driver. It
@@ -193,7 +193,7 @@ driver.
 ```powershell
 .\capt_ipp_server.exe --install
 .\capt_ipp_server.exe --uninstall
-Get-Printer -Name 'Canon LBP-1120'
+Get-Printer -Name 'Canon-1120'
 ```
 
 Full documentation: [`docs/en/INSTALL.md`](docs/en/INSTALL.md),

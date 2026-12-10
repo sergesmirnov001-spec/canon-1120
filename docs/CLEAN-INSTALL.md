@@ -1,4 +1,4 @@
-# Чистая установка v0.5.0 — краткая шпаргалка
+# Чистая установка v0.5.1 — краткая шпаргалка
 
 Актуально для собственной службы `CanonCAPTIPP`.
 Полное руководство: [`ru/INSTALL.md`](ru/INSTALL.md).
@@ -22,15 +22,15 @@ Get-PnpDevice -Class USB | Where-Object { $_.InstanceId -like '*VID_04A9&PID_262
 ```
 
 Скрипт создаст службу `CanonCAPTIPP` на порту 20631, проверит
-`printer-uuid`, создаст очередь `Canon LBP-1120` и напечатает тест.
+`printer-uuid`, создаст очередь `Canon-1120` и напечатает тест.
 
 ## 3. Проверить
 
 ```powershell
 Get-Service CanonCAPTIPP
 Get-NetTCPConnection -LocalPort 20631 -State Listen
-Get-Printer -Name 'Canon LBP-1120'
-"hello 1120" | Out-Printer -Name 'Canon LBP-1120'
+Get-Printer -Name 'Canon-1120'
+"hello 1120" | Out-Printer -Name 'Canon-1120'
 ```
 
 Лог: `C:\ProgramData\CanonCAPTIPP\server.log`.

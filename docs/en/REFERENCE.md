@@ -1,4 +1,4 @@
-# Canon LBP-1120 — technical reference
+# Canon-1120 — technical reference
 
 This document describes the internals of the bridge: our IPP server, worker,
 CAPT v1, USBPRINT, PWG Raster and libcapt. The installation guide is
@@ -46,7 +46,7 @@ extracted at startup. A separate `capt_pwg_worker.exe` can be supplied via
 | IPP URL | `http://127.0.0.1:20631/ipp/print` |
 | Work directory | `C:\ProgramData\CanonCAPTIPP` |
 | Binary | `C:\Program Files\CanonCAPTIPP\capt_ipp_server.exe` |
-| Queue | `Canon LBP-1120` |
+| Queue | `Canon-1120` |
 
 CLI:
 
@@ -67,7 +67,7 @@ Flags:
 - `--worker <path>` — external worker instead of the embedded one;
 - `--workdir <path>` — directory for `job-N.pwg`, logs and the extracted worker;
 - `--printer-name <name>` — IPP `printer-name`;
-- `--fit` — fit pages into the LBP-1120 printable area;
+- `--fit` — fit pages into the Canon-1120 printable area;
 - `--job-timeout <sec>` — how long to wait for a job before replying
   (default 300);
 - `--status` — read CAPT/USB status and exit;
@@ -82,10 +82,10 @@ administrator relaunch.
 
 | Parameter | Value |
 |---|---|
-| LBP-1120 USB | `VID_04A9&PID_262B` |
+| Canon-1120 USB | `VID_04A9&PID_262B` |
 | USBPRINT GUID | `{28d78fad-5a12-11d1-ae5b-0000f803a8c2}` |
-| LBP-1120 IEEE-1284 | `MFG=; MDL=LASER SHOT LBP-1120; CMD=CAPT` |
-| LBP-1120 CAPT info | `device-id=221 (0xDD)`, `block-size=32767`, `buffers=16` |
+| Canon-1120 IEEE-1284 | `MFG=; MDL=Canon-1120; CMD=CAPT` |
+| Canon-1120 CAPT info | `device-id=221 (0xDD)`, `block-size=32767`, `buffers=16` |
 
 Device path:
 
@@ -210,7 +210,7 @@ Header fields (offset from the start of the header):
 | 400 | cupsColorSpace |
 | 404 | cupsCompression |
 
-Example from a real LBP-1120 job (text):
+Example from a real Canon-1120 job (text):
 
 ```
 width=4960 height=7015 bpp=8 bytesPerLine=4960
@@ -328,11 +328,11 @@ Key `Get-Printer-Attributes` attributes:
 
 | Attribute | Value |
 |---|---|
-| `printer-name` | `Canon LBP-1120 IPP` |
-| `printer-info` | `Canon LBP-1120 CAPT IPP` |
-| `printer-make-and-model` | `Canon LBP-1120` |
+| `printer-name` | `Canon-1120 IPP` |
+| `printer-info` | `Canon-1120 CAPT IPP` |
+| `printer-make-and-model` | `Canon-1120` |
 | `printer-location` | `Local USB via CAPT IPP, port 20631` |
-| `printer-device-id` | `MFG:Canon;MDL:LBP-1120;CMD:CAPT;SN:CAPTIPP-20631;` |
+| `printer-device-id` | `MFG:Canon;MDL:Canon-1120;CMD:CAPT;SN:CAPTIPP-20631;` |
 | `printer-uuid` | `urn:uuid:<hash>` |
 | `document-format-supported` | `image/pwg-raster` |
 | `pwg-raster-document-type-supported` | `sgray_8` |
@@ -341,11 +341,11 @@ Key `Get-Printer-Attributes` attributes:
 | `copies-default` | `1` |
 
 Windows creates the queue from `printer-make-and-model`; hence the queue is
-named `Canon LBP-1120`. The description comes from `printer-info`:
-`Canon LBP-1120 CAPT IPP`.
+named `Canon-1120`. The description comes from `printer-info`:
+`Canon-1120 CAPT IPP`.
 
 `printer-uuid` is derived from `std::hash` of
-`"CanonLBP1120" + port`. It is stable for a given port and build. An empty
+`"Canon1120" + port`. It is stable for a given port and build. An empty
 UUID causes the Windows “WSD/IPP printer is not available” error.
 
 ### 6.4. Job states
@@ -452,7 +452,7 @@ Flow:
 
 1. Read PWG, parse pages.
 2. Decode rows, build a 1-bit bitmap.
-3. Find the LBP-1120 USBPRINT interface.
+3. Find the Canon-1120 USBPRINT interface.
 4. Open `UsbPrintStreambuf` (drain, protocol 2).
 5. `GetStatus`, `GetPrinterInfo`.
 6. Wait for readiness:
@@ -501,7 +501,7 @@ and power-cycle it.
   `HKLM\SYSTEM\CurrentControlSet\Control\Print\Monitors\WSD Port\Ports\WSD-<guid>`
   with `Printer UUID`, `Install Protocol`, `IPP PortId`;
 - a queue key:
-  `HKLM\SYSTEM\CurrentControlSet\Control\Print\Printers\Canon LBP-1120`.
+  `HKLM\SYSTEM\CurrentControlSet\Control\Print\Printers\Canon-1120`.
 
 Pitfalls:
 
@@ -518,8 +518,8 @@ Pitfalls:
 
 ## 9. Verified results
 
-- Direct `printpbm_usb` on LBP-1120: the “ARM Cortex M0” page printed.
-- IPP queue `Canon LBP-1120`: created, `PrinterStatus=Normal`.
+- Direct `printpbm_usb` on Canon-1120: the “ARM Cortex M0” page printed.
+- IPP queue `Canon-1120`: created, `PrinterStatus=Normal`.
 - Text page through IPP: printed.
 - `job-state=completed`, `PagesPrinted=1`, `TotalPages` updated.
 - Real PWG job: `width=4960 height=7015 bpp=8 bpl=4960 cs=18 comp=0`.
