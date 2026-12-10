@@ -1,7 +1,6 @@
 # Canon-1120 — Windows 11 x64
 
-Local IPP bridge for **Canon-1120** (CAPT v1). No TheLane, no custom INF
-driver, no kernel-mode code.
+Local IPP bridge for **Canon-1120** (CAPT v1).
 
 ```
 Application
