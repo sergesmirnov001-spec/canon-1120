@@ -392,9 +392,6 @@ static std::wstring findPrinterPath() {
             continue;
         }
         std::wstring path = detail->DevicePath;
-        if (fallback.empty()) {
-            fallback = path;
-        }
         if (path.find(L"VID_04A9&PID_262B") != std::wstring::npos ||
             path.find(L"vid_04a9&pid_262b") != std::wstring::npos) {
             SetupDiDestroyDeviceInfoList(devices);
@@ -402,7 +399,7 @@ static std::wstring findPrinterPath() {
         }
     }
     SetupDiDestroyDeviceInfoList(devices);
-    return fallback;
+    return L"";
 }
 
 static bool printPages(const std::vector<DecodedPage>& pages, const std::wstring& devicePath,
@@ -578,19 +575,25 @@ static int printStatus() {
     }
     std::iostream printerStream(&transport);
     BasicCaptPrinter<DummyStopToken> printer(printerStream);
-    try {
-        auto status = printer.GetStatus();
-        std::printf("STATUS basic=0x%02X paper=0x%02X engine=0x%04X ready=%d\n",
-            static_cast<unsigned>(status.Basic),
-            static_cast<unsigned>(status.PaperAvailableBits),
-            static_cast<unsigned>(status.Engine),
-            status.Ready() ? 1 : 0);
-        std::printf("DEVICE=%ls\n", devicePath.c_str());
-        return 0;
-    } catch (const std::exception& e) {
-        std::printf("STATUS error=%s\n", e.what());
-        return 6;
+    for (int attempt = 0; attempt < 3; ++attempt) {
+        try {
+            auto status = printer.GetStatus();
+            std::printf("STATUS basic=0x%02X paper=0x%02X engine=0x%04X ready=%d\n",
+                static_cast<unsigned>(status.Basic),
+                static_cast<unsigned>(status.PaperAvailableBits),
+                static_cast<unsigned>(status.Engine),
+                status.Ready() ? 1 : 0);
+            std::printf("DEVICE=%ls\n", devicePath.c_str());
+            return 0;
+        } catch (const std::exception& e) {
+            if (attempt == 2) {
+                std::printf("STATUS error=%s\n", e.what());
+                return 6;
+            }
+            std::this_thread::sleep_for(1s);
+        }
     }
+    return 6;
 }
 
 int wmain(int argc, wchar_t** argv) {

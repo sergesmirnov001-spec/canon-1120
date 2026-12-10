@@ -6,7 +6,7 @@
 .DESCRIPTION
     Stops and deletes the CanonCAPTIPP service, removes Canon IPP queues and
     their WSD ports and optionally deletes the installed files. The printer
-    hardware and the legacy TheLane service are left untouched.
+    hardware is left untouched.
 
 .PARAMETER KeepFiles
     Keep C:\Program Files\CanonCAPTIPP and C:\ProgramData\CanonCAPTIPP.
@@ -26,9 +26,7 @@ $logFile = Join-Path $env:TEMP 'CanonCAPTIPP-uninstall.log'
 
 function Remove-CanonQueues {
     $targets = @(Get-Printer | Where-Object {
-        $_.Name -like 'Canon LBP-810*' -or
-        $_.Name -like 'Canon LBP-1120*' -or
-        $_.Name -like 'Canon LBP-810-1120*'
+        $_.Name -like 'Canon LBP-1120*'
     })
     $ports = @()
     foreach ($printer in $targets) {
@@ -74,5 +72,5 @@ if (!$KeepFiles) {
 Write-Host 'Remaining printers:' -ForegroundColor Cyan
 Get-Printer | Select-Object Name, DriverName, PortName, PrinterStatus | Format-Table -AutoSize
 Write-Host "Log file: $logFile"
-Write-Host 'The legacy CanonCAPTDriver (TheLane) service was not changed.'
+Write-Host 'Unrelated services were not changed.'
 Stop-Transcript | Out-Null

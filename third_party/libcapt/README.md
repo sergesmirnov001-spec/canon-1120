@@ -15,7 +15,6 @@ Support for newer models is not planned in the near future.
 | Model   | Cartridge     | PPM (A4) | Max Resolution | Year (approx.) |
 |---------|---------------|----------|----------------|----------------|
 | LBP800  | EP-22         | 8        | 600 dpi        | 1999-2001      |
-| LBP810  | EP-22         | 8        | 600 dpi        | 2001-2002      |
 | LBP1120 | EP-22         | 10       | 600 dpi        | 2003-2004      |
 | LBP1210 | EP-25         | 14       | 600 dpi        | ~2002          |
 | LBP3200 | EP-26/EP-27   | 18       | 600 dpi        | 2004-2006      |

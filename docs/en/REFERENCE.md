@@ -82,7 +82,6 @@ administrator relaunch.
 
 | Parameter | Value |
 |---|---|
-| LBP-810 USB | `VID_04A9&PID_260A` |
 | LBP-1120 USB | `VID_04A9&PID_262B` |
 | USBPRINT GUID | `{28d78fad-5a12-11d1-ae5b-0000f803a8c2}` |
 | LBP-1120 IEEE-1284 | `MFG=; MDL=LASER SHOT LBP-1120; CMD=CAPT` |
@@ -346,7 +345,7 @@ named `Canon LBP-1120`. The description comes from `printer-info`:
 `Canon LBP-1120 CAPT IPP`.
 
 `printer-uuid` is derived from `std::hash` of
-`"CanonLBP8101120" + port`. It is stable for a given port and build. An empty
+`"CanonLBP1120" + port`. It is stable for a given port and build. An empty
 UUID causes the Windows “WSD/IPP printer is not available” error.
 
 ### 6.4. Job states
@@ -372,7 +371,7 @@ UUID causes the Windows “WSD/IPP printer is not available” error.
 `wmain` initializes `g_workDir`, `g_workerPath` and `g_uuid` **before**
 calling `StartServiceCtrlDispatcherW`. This matters: if initialization is
 after the service branch, the service returns an empty `printer-uuid` and
-`Add-Printer -IppURL` fails. The bug was found and fixed in `v0.2.0`.
+`Add-Printer -IppURL` fails. The bug is fixed in the current version.
 
 `serviceMain`:
 
@@ -513,7 +512,7 @@ Pitfalls:
 - after removing a queue, remove its WSD port too, otherwise conflicts are
   possible;
 - renaming a queue on the same WSD port can break dispatch (verified with
-  TheLane); recreate the queue instead.
+  an old WSD port); recreate the queue instead.
 
 ---
 
@@ -564,23 +563,10 @@ Server build:
 - No scanning or advanced toner status.
 - `image/pwg-raster` only; XPS/PDF are not accepted directly.
 - One printer per server instance.
-- TheLane installer/service are closed source and not included.
+
 - Everything is unsigned; verify SHA-256; Authenticode signing is recommended.
 - IPP listens on loopback only (`127.0.0.1`).
 - The service runs as LocalSystem; do not weaken the ACL on
   `C:\ProgramData\CanonCAPTIPP`.
 
 ---
-
-## 12. TheLane: historical notes
-
-- Service name: `CanonCAPTDriver`.
-- Binary: `C:\Program Files\CanonCAPTDriver\bin\capt_queue_service.exe`.
-- Port: `http://127.0.0.1:18631/ipp/print`.
-- Queue: `Canon LBP-810`.
-- Its worker supports only the LBP-810 and mishandles partial jobs/copies.
-- Our install scripts disable the service but keep its files.
-- Installer/service patches (`patch-installer-0.0.59.ps1`,
-  `patch-service-name.ps1`) are kept for history.
-
-TheLane is not needed for a normal `v0.4.1` install.

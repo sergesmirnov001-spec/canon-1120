@@ -1,4 +1,4 @@
-// Local IPP print service for Canon LBP-810/1120.
+// Local IPP print service for Canon LBP-1120.
 //
 // Receives PWG Raster from Microsoft IPP Class Driver, runs
 // capt_pwg_worker.exe, and reports correct job/page counts back to Windows.
@@ -49,7 +49,7 @@ using Clock = std::chrono::steady_clock;
 // Globals
 // ---------------------------------------------------------------------------
 
-static constexpr const char* kVersion = "0.4.1";
+static constexpr const char* kVersion = "0.5.0";
 
 static std::atomic<bool> g_stop{false};
 static std::atomic<int> g_nextJob{1};
@@ -1675,7 +1675,7 @@ int wmain(int argc, wchar_t** argv) {
     // Stable printer UUID from the machine/port.
     char uuid[64]{};
     std::snprintf(uuid, sizeof(uuid), "00000000-0000-4000-8000-%012llx",
-        static_cast<unsigned long long>(std::hash<std::string>{}("CanonLBP8101120" + std::to_string(g_port))) & 0xFFFFFFFFFFFFull);
+        static_cast<unsigned long long>(std::hash<std::string>{}("CanonLBP1120" + std::to_string(g_port))) & 0xFFFFFFFFFFFFull);
     g_uuid = uuid;
 
     if (showVersion) {

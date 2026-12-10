@@ -82,7 +82,6 @@ capt_ipp_server.exe --console  --port 20631 --workdir <temp>
 
 | Параметр | Значение |
 |---|---|
-| LBP-810 USB | `VID_04A9&PID_260A` |
 | LBP-1120 USB | `VID_04A9&PID_262B` |
 | USBPRINT GUID | `{28d78fad-5a12-11d1-ae5b-0000f803a8c2}` |
 | LBP-1120 IEEE-1284 | `MFG=; MDL=LASER SHOT LBP-1120; CMD=CAPT` |
@@ -346,7 +345,7 @@ Windows создаёт очередь из `printer-make-and-model`; поэто�
 `Canon LBP-1120 CAPT IPP`.
 
 `printer-uuid` вычисляется из FNV/`std::hash` строки
-`"CanonLBP8101120" + port`. UUID стабилен для данного порта и сборки.
+`"CanonLBP1120" + port`. UUID стабилен для данного порта и сборки.
 Пустой UUID — причина ошибки Windows «WSD/IPP printer is not available».
 
 ### 6.4. Состояния задания
@@ -372,7 +371,7 @@ Windows создаёт очередь из `printer-make-and-model`; поэто�
 `wmain` сначала инициализирует `g_workDir`, `g_workerPath` и `g_uuid`, затем
 вызывает `StartServiceCtrlDispatcherW`. Это важно: если инициализация
 находится после service-ветки, служба отдаёт пустой `printer-uuid`, и
-`Add-Printer -IppURL` падает. Ошибка была найдена и исправлена в `v0.2.0`.
+`Add-Printer -IppURL` падает. Ошибка исправлена в текущей версии.
 
 `serviceMain`:
 
@@ -513,7 +512,7 @@ failure.
   `printer-uuid`;
 - после удаления очереди удаляйте и WSD-порт, иначе возможны конфликты;
 - переименование очереди на том же WSD-порту может нарушить диспетчеризацию
-  (проверено на TheLane); создавайте очередь заново.
+  (проверено на старом WSD-порте); создавайте очередь заново.
 
 ---
 
@@ -564,24 +563,10 @@ cmake --build build --config Release
 - Нет сканирования/расширенного статуса тонера.
 - Только `image/pwg-raster`; XPS/PDF напрямую не принимаются.
 - Один принтер на экземпляр сервера.
-- TheLane installer/service закрыты и не входят в репозиторий.
+
 - Всё не подписано; проверяйте SHA-256; подпись Authenticode рекомендуется.
 - IPP слушает только loopback (`127.0.0.1`).
 - Служба работает как LocalSystem; не ослабляйте ACL на
   `C:\ProgramData\CanonCAPTIPP`.
 
 ---
-
-## 12. TheLane: историческая справка
-
-- Имя службы: `CanonCAPTDriver`.
-- Бинарник: `C:\Program Files\CanonCAPTDriver\bin\capt_queue_service.exe`.
-- Порт: `http://127.0.0.1:18631/ipp/print`.
-- Очередь: `Canon LBP-810`.
-- Worker поддерживает только LBP-810 и неверно обрабатывает частичные
-  задания/копии.
-- Наши скрипты установки отключают службу, но не удаляют файлы.
-- Патчи installer/service (`patch-installer-0.0.59.ps1`,
-  `patch-service-name.ps1`) оставлены для истории.
-
-Для штатной работы `v0.4.1` TheLane не нужен.

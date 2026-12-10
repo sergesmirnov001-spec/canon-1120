@@ -1,7 +1,6 @@
 # Canon LBP-1120 on Windows 11 x64 — complete installation guide
 
 Document revision: 2026-12-10.
-Repository: `sergesmirnov001-spec/canon-810-1120` (private).
 Tested on: Canon LASER SHOT LBP-1120, Windows 11 x64 (10.0.22631),
 USB `VID_04A9&PID_262B`.
 
@@ -32,15 +31,14 @@ Components:
 | `CanonCAPTIPP` | Windows service | Automatic start, LocalSystem, port 20631 |
 | `Canon LBP-1120` | Windows queue | `Microsoft IPP Class Driver` |
 
-TheLane (`CanonCAPTDriver`) is **no longer required**. The installer stops and
-disables it but keeps the files, so the old path remains available as a
-fallback.
+TheLane is not required. If it remains from an old installation, remove it
+with `scripts/remove-legacy-service.ps1`.
 
 ### Why our own service
 
-TheLane 0.0.59 provides an IPP layer, but its worker supports only the
-LBP-810 and mishandles partial jobs, copies and page ranges. WordCraft and
-other applications ended up with an `Error` state in the spooler.
+The closed TheLane IPP layer mishandled partial jobs, copies and page ranges.
+WordCraft and other applications ended up with an `Error` state in the
+spooler.
 
 Our server implements the IPP operations itself, counts pages and copies,
 runs one worker pass per copy and reports a correct `job-state`.
@@ -86,7 +84,7 @@ only for development (`--worker`).
 - Direct `libcapt` test printed an A4 600 dpi page.
 - IPP queue is created, `PrinterStatus=Normal`, `job-state=completed`,
   `PagesPrinted=1`.
-- LBP-810 (`PID_260A`): expected to work (CAPT v1), not hardware-tested.
+
 - CAPT v2 (LBP-2900/3000/3010/3100/6000) is **not supported**.
 
 ---
@@ -98,7 +96,7 @@ only for development (`--worker`).
 - Windows 11 x64, full installation (Print Spooler and
   `Microsoft IPP Class Driver` are required).
 - Administrator rights.
-- Canon LBP-810 or LBP-1120 connected over USB.
+- Canon LBP-1120 connected over USB.
 - `USB Printing Support` (`usbprint.sys`) in Device Manager.
 - Running `Spooler` service.
 
@@ -127,7 +125,7 @@ Start-Service Spooler
 
 ## 3. Quick install
 
-1. Download Release `v0.4.1` or build the project. A single
+1. Download Release `v0.5.0` or build the project. A single
    `capt_ipp_server.exe` is enough: the worker and install/uninstall scripts
    are embedded.
 2. Run it as Administrator:
@@ -138,18 +136,17 @@ Start-Service Spooler
 
 3. The exe self-elevates through UAC (if needed) and:
 
-   1. Stops and disables TheLane `CanonCAPTDriver`.
-   2. Removes the old `CanonCAPTIPP` service, if present.
-   3. Copies itself to `C:\Program Files\CanonCAPTIPP`.
-   4. Creates the automatic `CanonCAPTIPP` service.
-   5. Waits for `127.0.0.1:20631` to listen.
-   6. Sends an IPP `Get-Printer-Attributes` request and verifies that
+   1. Removes the old `CanonCAPTIPP` service, if present.
+   2. Copies itself to `C:\Program Files\CanonCAPTIPP`.
+   3. Creates the automatic `CanonCAPTIPP` service.
+   4. Waits for `127.0.0.1:20631` to listen.
+   5. Sends an IPP `Get-Printer-Attributes` request and verifies that
       `printer-uuid` is a valid UUID.
-   7. Removes old Canon queues and their WSD ports.
-   8. Creates the `Canon LBP-1120` queue via
+   6. Removes old Canon queues and their WSD ports.
+   7. Creates the `Canon LBP-1120` queue via
       `Add-Printer -IppURL http://127.0.0.1:20631/ipp/print`.
-   9. Sets it as the default printer.
-   10. Prints a test page.
+   8. Sets it as the default printer.
+   9. Prints a test page.
 
 Install log: `%TEMP%\CanonCAPTIPP-install.log`.
 
@@ -213,7 +210,7 @@ If a queue with that name already exists, Windows may create
 `Canon LBP-1120 (copy 1)`. Remove old queues first:
 
 ```powershell
-Get-Printer | Where-Object { $_.Name -like 'Canon LBP-810*' } |
+Get-Printer | Where-Object { $_.Name -like 'Canon LBP-1120*' } |
   Remove-Printer -Confirm:$false
 ```
 
@@ -329,7 +326,7 @@ The embedded script:
 - removes Canon queues and WSD ports;
 - removes `C:\Program Files\CanonCAPTIPP` and `C:\ProgramData\CanonCAPTIPP`.
 
-TheLane is left untouched. To keep the files, use the PowerShell script:
+Unrelated services are left untouched. To keep the files, use the PowerShell script:
 
 ```powershell
 .\scripts\uninstall-ipp-server.ps1 -KeepFiles
@@ -352,10 +349,10 @@ Causes and fixes:
 1. **Service is not running** — `Get-Service CanonCAPTIPP`, `Start-Service`.
 2. **Port is not listening** — `Get-NetTCPConnection -LocalPort 20631`.
 3. **Empty `printer-uuid`** — an old exe is installed. Rebuild/download
-   `v0.4.1`, where initialization also runs in service mode.
+   `v0.5.0`, where initialization also runs in service mode.
 4. **Stale URL/port** — remove the old queue and WSD port:
    ```powershell
-   Get-Printer | Where-Object { $_.Name -like 'Canon LBP-810*' } | Remove-Printer -Confirm:$false
+   Get-Printer | Where-Object { $_.Name -like 'Canon LBP-1120*' } | Remove-Printer -Confirm:$false
    Get-PrinterPort | Where-Object { $_.Name -like 'WSD-*' } | Remove-PrinterPort
    Restart-Service Spooler
    ```
@@ -423,35 +420,23 @@ new URL.
 ### 8.6. Printer outputs a black page
 
 The server requests only `sgray_8` (8-bit). If a black page still appears,
-make sure `v0.4.1` is installed and remove the old queue: it may have been
+make sure `v0.5.0` is installed and remove the old queue: it may have been
 created when the server advertised `black_1`.
 
-### 8.7. Need TheLane back
-
-```powershell
-Stop-Service CanonCAPTIPP
-Set-Service CanonCAPTDriver -StartupType Automatic
-Start-Service CanonCAPTDriver
-```
-
-Then create the TheLane queue (`Canon LBP-810`) with its installer. Both
-services can run, but they cannot print to the same USB printer at the same
-time: stop our service before using TheLane.
-
-### 8.8. A job disappeared after a service restart
+### 8.7. A job disappeared after a service restart
 
 That is expected if the job was `printing`: the outcome is unknown (the page
 may be partial). The server marks it `aborted` and does not reprint it to avoid
 duplicates. Check `C:\ProgramData\CanonCAPTIPP\jobs\job-N.state` and
 `server.log`; resend the job if needed.
 
-### 8.9. `printer-state=5`, reason `media-empty`
+### 8.8. `printer-state=5`, reason `media-empty`
 
 This is not a server error: CAPT reports no paper. Load the tray; the worker
 continues by itself if the job timeout allows it (`--job-timeout`, default
 300 s). Otherwise the job becomes `aborted` and must be resent.
 
-### 8.10. Validate a PWG without printing
+### 8.9. Validate a PWG without printing
 
 ```powershell
 & 'C:\Program Files\CanonCAPTIPP\capt_ipp_server.exe' --status
@@ -527,7 +512,7 @@ Supported IPP operations:
 
 ## 11. Limitations and security
 
-- CAPT v1: LBP-1120. LBP-810 (PID_260A) is supported in code but not hardware-tested; likely 800/1210/3200.
+- CAPT v1: LBP-1120 only.
 - A4/Letter, 600 dpi, 1-bit, simplex.
 - `image/pwg-raster` only; XPS/PDF are not accepted directly.
 - One printer per server instance.
@@ -540,19 +525,3 @@ Supported IPP operations:
 - Not affiliated with Canon. Use at your own risk.
 
 ---
-
-## 12. Appendix: the legacy TheLane path
-
-The old scripts (`patch-installer-0.0.59.ps1`, `finish-clean-install.ps1`,
-`recover-queue.ps1`, `restore-and-test.ps1`) are kept for history and
-recovery. They are not needed for a clean `v0.4.1` install.
-
-If you use TheLane:
-
-- its service is `CanonCAPTDriver`;
-- its queue is usually `Canon LBP-810`;
-- the TheLane worker supports only the LBP-810 and mishandles partial jobs;
-- our install script disables it automatically.
-
-For a clean install of our path, TheLane must be stopped and disabled; its
-files can stay.

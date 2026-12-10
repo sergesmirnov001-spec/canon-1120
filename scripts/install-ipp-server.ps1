@@ -1,13 +1,13 @@
 #Requires -RunAsAdministrator
 <#
 .SYNOPSIS
-    Installs the standalone Canon CAPT IPP print server for LBP-810/1120.
+    Installs the standalone Canon CAPT IPP print server for LBP-1120.
 
 .DESCRIPTION
     Copies capt_ipp_server.exe and capt_pwg_worker.exe, registers the
     CanonCAPTIPP service on a loopback IPP port, removes old Canon queues,
     creates a Microsoft IPP Class Driver queue and (optionally) prints a
-    test page. The legacy TheLane service is stopped and disabled.
+    test page.
 
 .PARAMETER ServerPath
     Path to capt_ipp_server.exe (default: ..\build\Release).
@@ -99,9 +99,7 @@ function Invoke-IppProbe([int]$PortNumber) {
 
 function Remove-CanonQueues {
     $targets = @(Get-Printer | Where-Object {
-        $_.Name -like 'Canon LBP-810*' -or
-        $_.Name -like 'Canon LBP-1120*' -or
-        $_.Name -like 'Canon LBP-810-1120*'
+        $_.Name -like 'Canon LBP-1120*'
     })
     $ports = @()
     foreach ($printer in $targets) {
@@ -129,13 +127,6 @@ $useExternalWorker = $WorkerPath -and (Test-Path $WorkerPath)
 if (!$useExternalWorker) {
     Write-Host 'Worker not supplied: using the copy embedded in capt_ipp_server.exe'
 }
-
-Write-Step 'Stopping legacy TheLane service'
-try {
-    Stop-Service CanonCAPTDriver -Force -ErrorAction SilentlyContinue
-    Set-Service CanonCAPTDriver -StartupType Disabled -ErrorAction SilentlyContinue
-} catch {}
-try { Unregister-ScheduledTask -TaskName 'CanonCAPT-CombinedName' -Confirm:$false -ErrorAction SilentlyContinue } catch {}
 
 Write-Step 'Stopping the existing CanonCAPTIPP service'
 $existing = Get-Service -Name $serviceName -ErrorAction SilentlyContinue
@@ -229,7 +220,7 @@ if (!$NoTestPage) {
     Write-Step 'Printing a test page'
     Get-PrintJob -PrinterName $printer.Name -ErrorAction SilentlyContinue |
         Remove-PrintJob -ErrorAction SilentlyContinue
-    "Canon LBP-810/1120 standalone IPP test`r`n$(Get-Date -Format o)`r`n" |
+    "Canon LBP-1120 standalone IPP test`r`n$(Get-Date -Format o)`r`n" |
         Out-Printer -Name $printer.Name
 
     $deadline = (Get-Date).AddSeconds(90)

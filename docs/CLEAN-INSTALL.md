@@ -1,6 +1,6 @@
-# Чистая установка v0.4.1 — краткая шпаргалка
+# Чистая установка v0.5.0 — краткая шпаргалка
 
-Актуально для собственной службы `CanonCAPTIPP` (без TheLane).
+Актуально для собственной службы `CanonCAPTIPP`.
 Полное руководство: [`ru/INSTALL.md`](ru/INSTALL.md).
 
 ## 1. Проверить базу
@@ -15,16 +15,14 @@ Get-PnpDevice -Class USB | Where-Object { $_.InstanceId -like '*VID_04A9&PID_262
 
 ## 2. Установить
 
-Нужен один файл `capt_ipp_server.exe` (worker внутри).
+Нужен один файл `capt_ipp_server.exe` (worker и установщик внутри).
 
 ```powershell
-Set-ExecutionPolicy -Scope Process Bypass -Force
-.\scripts\install-ipp-server.ps1 -ServerPath .\capt_ipp_server.exe
+.\capt_ipp_server.exe --install
 ```
 
-Скрипт отключит TheLane, создаст службу `CanonCAPTIPP` на порту 20631,
-проверит `printer-uuid`, создаст очередь `Canon LBP-1120` и напечатает
-тест.
+Скрипт создаст службу `CanonCAPTIPP` на порту 20631, проверит
+`printer-uuid`, создаст очередь `Canon LBP-1120` и напечатает тест.
 
 ## 3. Проверить
 
@@ -44,16 +42,9 @@ Get-Printer -Name 'Canon LBP-1120'
 | `Add-Printer` — ошибка WSD/IPP | Проверить службу, порт и `printer-uuid` |
 | Задание висит в Printing | Проверить бумагу (`media-empty`) |
 | `PrinterStatus=Error` | `Restart-Service Spooler`, удалить задание |
-| Нужен старый путь | `Set-Service CanonCAPTDriver -StartupType Automatic; Start-Service CanonCAPTDriver` |
 
 ## 5. Удалить
 
 ```powershell
-.\scripts\uninstall-ipp-server.ps1
+.\capt_ipp_server.exe --uninstall
 ```
-
----
-
-Исторический путь через TheLane 0.0.59 описан в `docs/NOTES.md` и старых
-скриптах `patch-installer-0.0.59.ps1`, `finish-clean-install.ps1`,
-`recover-queue.ps1`, `restore-and-test.ps1`. Для v0.4.1 он не нужен.
