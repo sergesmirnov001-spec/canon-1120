@@ -49,12 +49,12 @@ using Clock = std::chrono::steady_clock;
 // Globals
 // ---------------------------------------------------------------------------
 
-static constexpr const char* kVersion = "0.4.0";
+static constexpr const char* kVersion = "0.4.1";
 
 static std::atomic<bool> g_stop{false};
 static std::atomic<int> g_nextJob{1};
 static uint16_t g_port = 20631;
-static std::string g_printerName = "Canon LBP-810-1120 IPP";
+static std::string g_printerName = "Canon LBP-1120 IPP";
 static std::wstring g_workerPath;
 static std::wstring g_workDir;
 static Clock::time_point g_startTime = Clock::now();
@@ -456,8 +456,8 @@ static void addPrinterAttributes(IppBuilder& b) {
     b.str(0x44, "uri-security-supported", "none");
     b.str(0x44, "uri-authentication-supported", "none");
     b.str(0x42, "printer-name", g_printerName);
-    b.str(0x41, "printer-info", "Canon LBP-810/1120 CAPT IPP");
-    b.str(0x41, "printer-make-and-model", "Canon LBP-810-1120");
+    b.str(0x41, "printer-info", "Canon LBP-1120 CAPT IPP");
+    b.str(0x41, "printer-make-and-model", "Canon LBP-1120");
     b.str(0x41, "printer-location", "Local USB via CAPT IPP, port " + std::to_string(g_port));
     b.str(0x41, "printer-device-id", "MFG:Canon;MDL:LBP-1120;CMD:CAPT;SN:CAPTIPP-" + std::to_string(g_port) + ";");
     b.str(0x41, "printer-firmware-version", kVersion);

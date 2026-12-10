@@ -1,4 +1,4 @@
-# Canon LBP-810/1120 on Windows 11 x64 — complete installation guide
+# Canon LBP-1120 on Windows 11 x64 — complete installation guide
 
 Document revision: 2026-12-10.
 Repository: `sergesmirnov001-spec/canon-810-1120` (private).
@@ -20,7 +20,7 @@ Application (WordCraft, Word, Notepad, ...)
   -> capt_ipp_server.exe        (service CanonCAPTIPP)
   -> embedded worker            (PWG Raster -> 1-bit -> SCoA -> CAPT v1)
   -> usbprint.sys
-  -> Canon LBP-810/1120 (USB)
+  -> Canon LBP-1120 (USB)
 ```
 
 Components:
@@ -30,7 +30,7 @@ Components:
 | `capt_ipp_server.exe` | `C:\Program Files\CanonCAPTIPP` | IPP server, job queue, Windows service |
 | worker | inside `capt_ipp_server.exe` | Extracted to `C:\ProgramData\CanonCAPTIPP\capt_pwg_worker_<hash>.exe` |
 | `CanonCAPTIPP` | Windows service | Automatic start, LocalSystem, port 20631 |
-| `Canon LBP-810-1120` | Windows queue | `Microsoft IPP Class Driver` |
+| `Canon LBP-1120` | Windows queue | `Microsoft IPP Class Driver` |
 
 TheLane (`CanonCAPTDriver`) is **no longer required**. The installer stops and
 disables it but keeps the files, so the old path remains available as a
@@ -127,7 +127,7 @@ Start-Service Spooler
 
 ## 3. Quick install
 
-1. Download Release `v0.4.0` or build the project. A single
+1. Download Release `v0.4.1` or build the project. A single
    `capt_ipp_server.exe` is enough: the worker and install/uninstall scripts
    are embedded.
 2. Run it as Administrator:
@@ -146,7 +146,7 @@ Start-Service Spooler
    6. Sends an IPP `Get-Printer-Attributes` request and verifies that
       `printer-uuid` is a valid UUID.
    7. Removes old Canon queues and their WSD ports.
-   8. Creates the `Canon LBP-810-1120` queue via
+   8. Creates the `Canon LBP-1120` queue via
       `Add-Printer -IppURL http://127.0.0.1:20631/ipp/print`.
    9. Sets it as the default printer.
    10. Prints a test page.
@@ -189,8 +189,8 @@ Copy-Item .\capt_ipp_server.exe 'C:\Program Files\CanonCAPTIPP\'
 
 New-Service -Name CanonCAPTIPP `
   -BinaryPathName '"C:\Program Files\CanonCAPTIPP\capt_ipp_server.exe" --service --port 20631 --workdir "C:\ProgramData\CanonCAPTIPP"' `
-  -DisplayName 'Canon CAPT IPP Print Server (LBP-810/1120)' `
-  -Description 'Local IPP bridge for Canon LBP-810/1120 CAPT printers' `
+  -DisplayName 'Canon CAPT IPP Print Server (LBP-1120)' `
+  -Description 'Local IPP bridge for Canon LBP-1120 CAPT printers' `
   -StartupType Automatic
 
 Start-Service CanonCAPTIPP
@@ -206,11 +206,11 @@ Add-Printer -IppURL 'http://127.0.0.1:20631/ipp/print'
 ```
 
 Windows creates the queue from the IPP `printer-make-and-model` attribute:
-`Canon LBP-810-1120`. The `LBP-810/1120` model string is shown in the queue
-description/comment.
+`Canon LBP-1120`. The queue description comes from `printer-info`:
+`Canon LBP-1120 CAPT IPP`.
 
 If a queue with that name already exists, Windows may create
-`Canon LBP-810-1120 (copy 1)`. Remove old queues first:
+`Canon LBP-1120 (copy 1)`. Remove old queues first:
 
 ```powershell
 Get-Printer | Where-Object { $_.Name -like 'Canon LBP-810*' } |
@@ -220,7 +220,7 @@ Get-Printer | Where-Object { $_.Name -like 'Canon LBP-810*' } |
 ### 4.3. Default printer
 
 ```powershell
-(New-Object -ComObject WScript.Network).SetDefaultPrinter('Canon LBP-810-1120')
+(New-Object -ComObject WScript.Network).SetDefaultPrinter('Canon LBP-1120')
 ```
 
 ---
@@ -254,10 +254,10 @@ with “WSD/IPP printer is not available”. That means an old or incorrect
 ### 5.3. Queue and test print
 
 ```powershell
-Get-Printer -Name 'Canon LBP-810-1120'
-"hello 810/1120" | Out-Printer -Name 'Canon LBP-810-1120'
+Get-Printer -Name 'Canon LBP-1120'
+"hello 1120" | Out-Printer -Name 'Canon LBP-1120'
 Start-Sleep 20
-Get-PrintJob -PrinterName 'Canon LBP-810-1120'
+Get-PrintJob -PrinterName 'Canon LBP-1120'
 ```
 
 Success:
@@ -352,7 +352,7 @@ Causes and fixes:
 1. **Service is not running** — `Get-Service CanonCAPTIPP`, `Start-Service`.
 2. **Port is not listening** — `Get-NetTCPConnection -LocalPort 20631`.
 3. **Empty `printer-uuid`** — an old exe is installed. Rebuild/download
-   `v0.4.0`, where initialization also runs in service mode.
+   `v0.4.1`, where initialization also runs in service mode.
 4. **Stale URL/port** — remove the old queue and WSD port:
    ```powershell
    Get-Printer | Where-Object { $_.Name -like 'Canon LBP-810*' } | Remove-Printer -Confirm:$false
@@ -364,7 +364,7 @@ Causes and fixes:
 ### 8.2. Queue exists but jobs do not move
 
 ```powershell
-Get-PrintJob -PrinterName 'Canon LBP-810-1120'
+Get-PrintJob -PrinterName 'Canon LBP-1120'
 Get-Content 'C:\ProgramData\CanonCAPTIPP\server.log' -Tail 80
 ```
 
@@ -423,7 +423,7 @@ new URL.
 ### 8.6. Printer outputs a black page
 
 The server requests only `sgray_8` (8-bit). If a black page still appears,
-make sure `v0.4.0` is installed and remove the old queue: it may have been
+make sure `v0.4.1` is installed and remove the old queue: it may have been
 created when the server advertised `black_1`.
 
 ### 8.7. Need TheLane back
@@ -500,7 +500,7 @@ Remove the test queue and stop the console server afterwards.
 
 ## 10. How a job is processed
 
-1. An application prints to `Canon LBP-810-1120`.
+1. An application prints to `Canon LBP-1120`.
 2. The spooler and `Microsoft IPP Class Driver` produce PWG Raster
    (`image/pwg-raster`, 8-bit sGray).
 3. `capt_ipp_server.exe` accepts `Print-Job` or `Create-Job` +
@@ -527,7 +527,7 @@ Supported IPP operations:
 
 ## 11. Limitations and security
 
-- CAPT v1: LBP-810/1120; likely 800/1210/3200, untested.
+- CAPT v1: LBP-1120. LBP-810 (PID_260A) is supported in code but not hardware-tested; likely 800/1210/3200.
 - A4/Letter, 600 dpi, 1-bit, simplex.
 - `image/pwg-raster` only; XPS/PDF are not accepted directly.
 - One printer per server instance.
@@ -545,7 +545,7 @@ Supported IPP operations:
 
 The old scripts (`patch-installer-0.0.59.ps1`, `finish-clean-install.ps1`,
 `recover-queue.ps1`, `restore-and-test.ps1`) are kept for history and
-recovery. They are not needed for a clean `v0.4.0` install.
+recovery. They are not needed for a clean `v0.4.1` install.
 
 If you use TheLane:
 

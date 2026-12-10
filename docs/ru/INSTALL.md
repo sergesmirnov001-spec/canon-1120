@@ -1,4 +1,4 @@
-# Canon LBP-810/1120 на Windows 11 x64 — полное руководство по установке
+# Canon LBP-1120 на Windows 11 x64 — полное руководство по установке
 
 Ревизия документа: 2026-12-10.
 Репозиторий: `sergesmirnov001-spec/canon-810-1120` (private).
@@ -20,7 +20,7 @@ Application (WordCraft, Word, Notepad, ...)
   -> capt_ipp_server.exe        (служба CanonCAPTIPP)
   -> встроенный worker          (PWG Raster -> 1-bit -> SCoA -> CAPT v1)
   -> usbprint.sys
-  -> Canon LBP-810/1120 (USB)
+  -> Canon LBP-1120 (USB)
 ```
 
 Компоненты:
@@ -30,7 +30,7 @@ Application (WordCraft, Word, Notepad, ...)
 | `capt_ipp_server.exe` | `C:\Program Files\CanonCAPTIPP` | IPP-сервер, очередь заданий, служба Windows |
 | worker | внутри `capt_ipp_server.exe` | Извлекается в `C:\ProgramData\CanonCAPTIPP\capt_pwg_worker_<hash>.exe` |
 | `CanonCAPTIPP` | Служба Windows | Автозапуск, LocalSystem, порт 20631 |
-| `Canon LBP-810-1120` | Очередь Windows | Драйвер `Microsoft IPP Class Driver` |
+| `Canon LBP-1120` | Очередь Windows | Драйвер `Microsoft IPP Class Driver` |
 
 TheLane (`CanonCAPTDriver`) больше **не нужен**. Установщик останавливает и
 отключает его, но не удаляет: старый путь можно вернуть как запасной.
@@ -126,7 +126,7 @@ Start-Service Spooler
 
 ## 3. Быстрая установка
 
-1. Скачайте Release `v0.4.0` или соберите проект. Для установки достаточно
+1. Скачайте Release `v0.4.1` или соберите проект. Для установки достаточно
    одного файла `capt_ipp_server.exe`: worker и скрипты установки/удаления
    уже внутри.
 2. Запустите его от имени администратора:
@@ -145,7 +145,7 @@ Start-Service Spooler
    6. Сделает IPP-запрос `Get-Printer-Attributes` и проверит, что
       `printer-uuid` — валидный UUID.
    7. Удалит старые Canon-очереди и их WSD-порты.
-   8. Создаст очередь `Canon LBP-810-1120` через
+   8. Создаст очередь `Canon LBP-1120` через
       `Add-Printer -IppURL http://127.0.0.1:20631/ipp/print`.
    9. Назначит её принтером по умолчанию.
    10. Напечатает тестовую страницу.
@@ -188,8 +188,8 @@ Copy-Item .\capt_ipp_server.exe 'C:\Program Files\CanonCAPTIPP\'
 
 New-Service -Name CanonCAPTIPP `
   -BinaryPathName '"C:\Program Files\CanonCAPTIPP\capt_ipp_server.exe" --service --port 20631 --workdir "C:\ProgramData\CanonCAPTIPP"' `
-  -DisplayName 'Canon CAPT IPP Print Server (LBP-810/1120)' `
-  -Description 'Local IPP bridge for Canon LBP-810/1120 CAPT printers' `
+  -DisplayName 'Canon CAPT IPP Print Server (LBP-1120)' `
+  -Description 'Local IPP bridge for Canon LBP-1120 CAPT printers' `
   -StartupType Automatic
 
 Start-Service CanonCAPTIPP
@@ -205,11 +205,11 @@ Add-Printer -IppURL 'http://127.0.0.1:20631/ipp/print'
 ```
 
 Windows создаст очередь с именем из IPP-атрибута
-`printer-make-and-model` — `Canon LBP-810-1120`. Модель `LBP-810/1120`
-видна в описании/комментарии очереди.
+`printer-make-and-model` — `Canon LBP-1120`. Описание очереди берётся из
+`printer-info` — `Canon LBP-1120 CAPT IPP`.
 
 Если очередь с таким именем уже существует, Windows может создать
-`Canon LBP-810-1120 (копия 1)`. Старые очереди лучше удалить:
+`Canon LBP-1120 (копия 1)`. Старые очереди лучше удалить:
 
 ```powershell
 Get-Printer | Where-Object { $_.Name -like 'Canon LBP-810*' } |
@@ -219,7 +219,7 @@ Get-Printer | Where-Object { $_.Name -like 'Canon LBP-810*' } |
 ### 4.3. Принтер по умолчанию
 
 ```powershell
-(New-Object -ComObject WScript.Network).SetDefaultPrinter('Canon LBP-810-1120')
+(New-Object -ComObject WScript.Network).SetDefaultPrinter('Canon LBP-1120')
 ```
 
 ---
@@ -258,10 +258,10 @@ Add-Type -AssemblyName System.Net.Http
 ### 5.3. Очередь и тестовая печать
 
 ```powershell
-Get-Printer -Name 'Canon LBP-810-1120'
-"hello 810/1120" | Out-Printer -Name 'Canon LBP-810-1120'
+Get-Printer -Name 'Canon LBP-1120'
+"hello 1120" | Out-Printer -Name 'Canon LBP-1120'
 Start-Sleep 20
-Get-PrintJob -PrinterName 'Canon LBP-810-1120'
+Get-PrintJob -PrinterName 'Canon LBP-1120'
 ```
 
 Успех:
@@ -358,7 +358,7 @@ TheLane не трогает. Чтобы сохранить файлы, испо�
 1. **Служба не запущена** — `Get-Service CanonCAPTIPP`, `Start-Service`.
 2. **Порт не слушается** — `Get-NetTCPConnection -LocalPort 20631`.
 3. **Пустой `printer-uuid`** — установлен старый exe. Пересоберите/скачайте
-   `v0.4.0`, где инициализация выполняется и в service-режиме.
+   `v0.4.1`, где инициализация выполняется и в service-режиме.
 4. **Занятый/битый URL** — удалите старую очередь и WSD-порт:
    ```powershell
    Get-Printer | Where-Object { $_.Name -like 'Canon LBP-810*' } | Remove-Printer -Confirm:$false
@@ -370,7 +370,7 @@ TheLane не трогает. Чтобы сохранить файлы, испо�
 ### 8.2. Очередь есть, но задания не уходят
 
 ```powershell
-Get-PrintJob -PrinterName 'Canon LBP-810-1120'
+Get-PrintJob -PrinterName 'Canon LBP-1120'
 Get-Content 'C:\ProgramData\CanonCAPTIPP\server.log' -Tail 80
 ```
 
@@ -430,7 +430,7 @@ URL.
 ### 8.6. Принтер печатает чёрный лист
 
 Сервер запрашивает только `sgray_8` (8-bit). Если чёрный лист всё равно
-выходит, проверьте, что установлен `v0.4.0`, и удалите старую очередь:
+выходит, проверьте, что установлен `v0.4.1`, и удалите старую очередь:
 она могла быть создана, когда сервер рекламировал `black_1`.
 
 ### 8.7. Нужно вернуть TheLane
@@ -517,7 +517,7 @@ Add-Printer -IppURL 'http://127.0.0.1:18632/ipp/print'
 
 ## 10. Как обрабатывается задание
 
-1. Приложение печатает в очередь `Canon LBP-810-1120`.
+1. Приложение печатает в очередь `Canon LBP-1120`.
 2. Спулер и `Microsoft IPP Class Driver` формируют PWG Raster
    (`image/pwg-raster`, 8-bit sGray).
 3. `capt_ipp_server.exe` принимает `Print-Job` или
@@ -544,7 +544,7 @@ Add-Printer -IppURL 'http://127.0.0.1:18632/ipp/print'
 
 ## 11. Ограничения и безопасность
 
-- CAPT v1: LBP-810/1120; вероятно 800/1210/3200, но не проверялись.
+- CAPT v1: LBP-1120. LBP-810 (PID_260A) поддерживается кодом, но не проверялся; вероятно 800/1210/3200.
 - A4/Letter, 600 dpi, 1-bit, simplex.
 - Только `image/pwg-raster`; XPS/PDF напрямую не принимаются.
 - Один принтер на экземпляр сервера.
@@ -563,7 +563,7 @@ Add-Printer -IppURL 'http://127.0.0.1:18632/ipp/print'
 Старые скрипты (`patch-installer-0.0.59.ps1`,
 `finish-clean-install.ps1`, `recover-queue.ps1`, `restore-and-test.ps1`)
 оставлены в репозитории для истории и восстановления. Они не нужны для
-штатной установки `v0.4.0`.
+штатной установки `v0.4.1`.
 
 Если вы используете TheLane:
 

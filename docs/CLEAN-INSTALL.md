@@ -1,4 +1,4 @@
-# Чистая установка v0.4.0 — краткая шпаргалка
+# Чистая установка v0.4.1 — краткая шпаргалка
 
 Актуально для собственной службы `CanonCAPTIPP` (без TheLane).
 Полное руководство: [`ru/INSTALL.md`](ru/INSTALL.md).
@@ -23,7 +23,7 @@ Set-ExecutionPolicy -Scope Process Bypass -Force
 ```
 
 Скрипт отключит TheLane, создаст службу `CanonCAPTIPP` на порту 20631,
-проверит `printer-uuid`, создаст очередь `Canon LBP-810-1120` и напечатает
+проверит `printer-uuid`, создаст очередь `Canon LBP-1120` и напечатает
 тест.
 
 ## 3. Проверить
@@ -31,8 +31,8 @@ Set-ExecutionPolicy -Scope Process Bypass -Force
 ```powershell
 Get-Service CanonCAPTIPP
 Get-NetTCPConnection -LocalPort 20631 -State Listen
-Get-Printer -Name 'Canon LBP-810-1120'
-"hello 810/1120" | Out-Printer -Name 'Canon LBP-810-1120'
+Get-Printer -Name 'Canon LBP-1120'
+"hello 1120" | Out-Printer -Name 'Canon LBP-1120'
 ```
 
 Лог: `C:\ProgramData\CanonCAPTIPP\server.log`.
@@ -56,4 +56,4 @@ Get-Printer -Name 'Canon LBP-810-1120'
 
 Исторический путь через TheLane 0.0.59 описан в `docs/NOTES.md` и старых
 скриптах `patch-installer-0.0.59.ps1`, `finish-clean-install.ps1`,
-`recover-queue.ps1`, `restore-and-test.ps1`. Для v0.4.0 он не нужен.
+`recover-queue.ps1`, `restore-and-test.ps1`. Для v0.4.1 он не нужен.

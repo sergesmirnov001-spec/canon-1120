@@ -1,4 +1,4 @@
-# Canon LBP-810/1120 — технический reference
+# Canon LBP-1120 — технический reference
 
 Документ описывает внутреннее устройство моста: собственный IPP-сервер,
 worker, CAPT v1, USBPRINT, PWG Raster и libcapt. Руководство по установке —
@@ -46,7 +46,7 @@ Worker встроен в `capt_ipp_server.exe` как `RCDATA`-ресурс и �
 | IPP URL | `http://127.0.0.1:20631/ipp/print` |
 | Рабочий каталог | `C:\ProgramData\CanonCAPTIPP` |
 | Бинарник | `C:\Program Files\CanonCAPTIPP\capt_ipp_server.exe` |
-| Очередь | `Canon LBP-810-1120` |
+| Очередь | `Canon LBP-1120` |
 
 CLI:
 
@@ -329,9 +329,9 @@ area. libcapt не валидирует эти поля, в отличие от 
 
 | Атрибут | Значение |
 |---|---|
-| `printer-name` | `Canon LBP-810-1120 IPP` |
-| `printer-info` | `Canon LBP-810/1120 CAPT IPP` |
-| `printer-make-and-model` | `Canon LBP-810-1120` |
+| `printer-name` | `Canon LBP-1120 IPP` |
+| `printer-info` | `Canon LBP-1120 CAPT IPP` |
+| `printer-make-and-model` | `Canon LBP-1120` |
 | `printer-location` | `Local USB via CAPT IPP, port 20631` |
 | `printer-device-id` | `MFG:Canon;MDL:LBP-1120;CMD:CAPT;SN:CAPTIPP-20631;` |
 | `printer-uuid` | `urn:uuid:<hash>` |
@@ -342,8 +342,8 @@ area. libcapt не валидирует эти поля, в отличие от 
 | `copies-default` | `1` |
 
 Windows создаёт очередь из `printer-make-and-model`; поэтому очередь
-называется `Canon LBP-810-1120`. `LBP-810/1120` остаётся в
-`printer-info`/описании.
+называется `Canon LBP-1120`. Описание берётся из `printer-info` —
+`Canon LBP-1120 CAPT IPP`.
 
 `printer-uuid` вычисляется из FNV/`std::hash` строки
 `"CanonLBP8101120" + port`. UUID стабилен для данного порта и сборки.
@@ -503,7 +503,7 @@ failure.
   `HKLM\SYSTEM\CurrentControlSet\Control\Print\Monitors\WSD Port\Ports\WSD-<guid>`
   со значениями `Printer UUID`, `Install Protocol`, `IPP PortId`;
 - ключ очереди:
-  `HKLM\SYSTEM\CurrentControlSet\Control\Print\Printers\Canon LBP-810-1120`.
+  `HKLM\SYSTEM\CurrentControlSet\Control\Print\Printers\Canon LBP-1120`.
 
 Особенности:
 
@@ -520,7 +520,7 @@ failure.
 ## 9. Проверенные результаты
 
 - Прямой `printpbm_usb` на LBP-1120: страница «ARM Cortex M0» напечатана.
-- IPP-очередь `Canon LBP-810-1120`: создаётся, `PrinterStatus=Normal`.
+- IPP-очередь `Canon LBP-1120`: создаётся, `PrinterStatus=Normal`.
 - Текстовая страница через IPP: напечатана.
 - `job-state=completed`, `PagesPrinted=1`, `TotalPages` обновляется.
 - PWG реального задания: `width=4960 height=7015 bpp=8 bpl=4960 cs=18 comp=0`.
@@ -584,4 +584,4 @@ cmake --build build --config Release
 - Патчи installer/service (`patch-installer-0.0.59.ps1`,
   `patch-service-name.ps1`) оставлены для истории.
 
-Для штатной работы `v0.4.0` TheLane не нужен.
+Для штатной работы `v0.4.1` TheLane не нужен.

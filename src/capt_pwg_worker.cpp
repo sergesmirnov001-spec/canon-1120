@@ -418,6 +418,20 @@ static bool printPages(const std::vector<DecodedPage>& pages, const std::wstring
     DummyStopSource stopSource;
     DummyStopToken stopToken(stopSource);
 
+    struct CaptSessionGuard {
+        BasicCaptPrinter<DummyStopToken>& printer;
+        bool reserved = false;
+        bool online = false;
+        ~CaptSessionGuard() {
+            if (online) {
+                try { printer.GoOffline(); } catch (...) {}
+            }
+            if (reserved) {
+                try { printer.ReleaseUnit(); } catch (...) {}
+            }
+        }
+    } session{printer};
+
     try {
         bool reserved = false;
         for (int wait = 0; wait < 300; ++wait) {
@@ -437,6 +451,7 @@ static bool printPages(const std::vector<DecodedPage>& pages, const std::wstring
                 try {
                     printer.ReserveUnit();
                     reserved = true;
+                    session.reserved = true;
                 } catch (const std::exception& e) {
                     std::fprintf(stderr, "reserve not ready: %s\n", e.what());
                 }
@@ -473,6 +488,8 @@ static bool printPages(const std::vector<DecodedPage>& pages, const std::wstring
         }
         if (!reserved) {
             printer.ReserveUnit();
+            reserved = true;
+            session.reserved = true;
         }
         printer.ClearError();
         const std::vector<size_t> selected = selectPages(pages.size(), ranges);
@@ -499,6 +516,7 @@ static bool printPages(const std::vector<DecodedPage>& pages, const std::wstring
             std::fflush(stdout);
             for (int attempt = 0; attempt < 3; ++attempt) {
                 if (printer.GoOnline(pageNumber)) {
+                    session.online = true;
                     break;
                 }
                 std::this_thread::sleep_for(1s);
@@ -529,8 +547,14 @@ static bool printPages(const std::vector<DecodedPage>& pages, const std::wstring
             std::printf("NATIVE_STREAM_PAGE_CONFIRMED %u\n", pageNumber);
             std::fflush(stdout);
         }
-        printer.GoOffline();
-        printer.ReleaseUnit();
+        if (session.online) {
+            try { printer.GoOffline(); } catch (...) {}
+            session.online = false;
+        }
+        if (session.reserved) {
+            try { printer.ReleaseUnit(); } catch (...) {}
+            session.reserved = false;
+        }
         std::printf("NATIVE_STREAM_COMPLETED pages=%zu\n", selected.size());
         std::fflush(stdout);
         return true;

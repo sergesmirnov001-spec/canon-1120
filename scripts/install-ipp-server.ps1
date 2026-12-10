@@ -175,8 +175,8 @@ if ($FitPages) {
 }
 $binPath += ' --workdir "' + $workDir + '"'
 New-Service -Name $serviceName -BinaryPathName $binPath `
-    -DisplayName 'Canon CAPT IPP Print Server (LBP-810/1120)' `
-    -Description 'Local IPP bridge for Canon LBP-810/1120 CAPT printers' `
+    -DisplayName 'Canon CAPT IPP Print Server (LBP-1120)' `
+    -Description 'Local IPP bridge for Canon LBP-1120 CAPT printers' `
     -StartupType Automatic | Out-Null
 Start-Service $serviceName
 

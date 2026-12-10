@@ -1,13 +1,13 @@
-# Canon LBP-810/1120 — Windows 11 x64
+# Canon LBP-1120 — Windows 11 x64
 
-Локальный IPP-мост для Canon CAPT v1 принтеров **LBP-810 / LBP-1120**.
+Локальный IPP-мост для Canon CAPT v1 принтера **LBP-1120**.
 Без TheLane, без INF-драйвера и без kernel-mode кода.
 
 ```
 Application -> Windows Spooler -> Microsoft IPP Class Driver
             -> http://127.0.0.1:20631/ipp/print
             -> capt_ipp_server.exe (служба CanonCAPTIPP)
-            -> CAPT v1 -> usbprint.sys -> Canon LBP-810/1120
+            -> CAPT v1 -> usbprint.sys -> Canon LBP-1120
 ```
 
 ## Возможности
@@ -35,14 +35,14 @@ Application -> Windows Spooler -> Microsoft IPP Class Driver
 ```
 
 exe сам запросит UAC, создаст службу `CanonCAPTIPP`, очередь
-`Canon LBP-810-1120`, назначит её принтером по умолчанию и напечатает тест.
+`Canon LBP-1120`, назначит её принтером по умолчанию и напечатает тест.
 
 ## Проверка
 
 ```powershell
 Get-Service CanonCAPTIPP
-Get-Printer -Name 'Canon LBP-810-1120'
-"hello 810/1120" | Out-Printer -Name 'Canon LBP-810-1120'
+Get-Printer -Name 'Canon LBP-1120'
+"hello 1120" | Out-Printer -Name 'Canon LBP-1120'
 ```
 
 Диагностика:
@@ -79,12 +79,12 @@ cmake --build build --config Release
 
 Выход: `build\Release\capt_ipp_server.exe` (worker встроен).
 
-Исходники: `canon-810-1120-v0.4.0-source.zip` в Release — весь код, CMake,
+Исходники: `canon-810-1120-v0.4.1-source.zip` в Release — весь код, CMake,
 libcapt и документация.
 
 ## Ограничения
 
-- CAPT v1: LBP-810/1120; вероятно 800/1210/3200, не проверялись.
+- CAPT v1: LBP-1120. LBP-810 (PID_260A) поддерживается кодом, но не проверялся; вероятно 800/1210/3200.
 - A4/Letter, 600 dpi, 1-bit, simplex, только `image/pwg-raster`.
 - Один принтер на экземпляр сервера.
 - Бинарники не подписаны; проверяйте SHA-256.
@@ -94,13 +94,13 @@ libcapt и документация.
 
 ## English (short)
 
-Local IPP bridge for Canon CAPT v1 printers **LBP-810 / LBP-1120** on
+Local IPP bridge for Canon CAPT v1 printer **LBP-1120** on
 Windows 11 x64. No TheLane, no INF driver, no kernel-mode code.
 
 ```powershell
 .\capt_ipp_server.exe --install     # service + queue + test page
 .\capt_ipp_server.exe --uninstall   # remove everything
-Get-Printer -Name 'Canon LBP-810-1120'
+Get-Printer -Name 'Canon LBP-1120'
 ```
 
 Full documentation: [`docs/en/INSTALL.md`](docs/en/INSTALL.md),

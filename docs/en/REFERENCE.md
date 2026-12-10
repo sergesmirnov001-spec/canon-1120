@@ -1,4 +1,4 @@
-# Canon LBP-810/1120 — technical reference
+# Canon LBP-1120 — technical reference
 
 This document describes the internals of the bridge: our IPP server, worker,
 CAPT v1, USBPRINT, PWG Raster and libcapt. The installation guide is
@@ -46,7 +46,7 @@ extracted at startup. A separate `capt_pwg_worker.exe` can be supplied via
 | IPP URL | `http://127.0.0.1:20631/ipp/print` |
 | Work directory | `C:\ProgramData\CanonCAPTIPP` |
 | Binary | `C:\Program Files\CanonCAPTIPP\capt_ipp_server.exe` |
-| Queue | `Canon LBP-810-1120` |
+| Queue | `Canon LBP-1120` |
 
 CLI:
 
@@ -329,9 +329,9 @@ Key `Get-Printer-Attributes` attributes:
 
 | Attribute | Value |
 |---|---|
-| `printer-name` | `Canon LBP-810-1120 IPP` |
-| `printer-info` | `Canon LBP-810/1120 CAPT IPP` |
-| `printer-make-and-model` | `Canon LBP-810-1120` |
+| `printer-name` | `Canon LBP-1120 IPP` |
+| `printer-info` | `Canon LBP-1120 CAPT IPP` |
+| `printer-make-and-model` | `Canon LBP-1120` |
 | `printer-location` | `Local USB via CAPT IPP, port 20631` |
 | `printer-device-id` | `MFG:Canon;MDL:LBP-1120;CMD:CAPT;SN:CAPTIPP-20631;` |
 | `printer-uuid` | `urn:uuid:<hash>` |
@@ -342,8 +342,8 @@ Key `Get-Printer-Attributes` attributes:
 | `copies-default` | `1` |
 
 Windows creates the queue from `printer-make-and-model`; hence the queue is
-named `Canon LBP-810-1120`. `LBP-810/1120` stays in `printer-info`/the
-description.
+named `Canon LBP-1120`. The description comes from `printer-info`:
+`Canon LBP-1120 CAPT IPP`.
 
 `printer-uuid` is derived from `std::hash` of
 `"CanonLBP8101120" + port`. It is stable for a given port and build. An empty
@@ -502,7 +502,7 @@ and power-cycle it.
   `HKLM\SYSTEM\CurrentControlSet\Control\Print\Monitors\WSD Port\Ports\WSD-<guid>`
   with `Printer UUID`, `Install Protocol`, `IPP PortId`;
 - a queue key:
-  `HKLM\SYSTEM\CurrentControlSet\Control\Print\Printers\Canon LBP-810-1120`.
+  `HKLM\SYSTEM\CurrentControlSet\Control\Print\Printers\Canon LBP-1120`.
 
 Pitfalls:
 
@@ -520,7 +520,7 @@ Pitfalls:
 ## 9. Verified results
 
 - Direct `printpbm_usb` on LBP-1120: the “ARM Cortex M0” page printed.
-- IPP queue `Canon LBP-810-1120`: created, `PrinterStatus=Normal`.
+- IPP queue `Canon LBP-1120`: created, `PrinterStatus=Normal`.
 - Text page through IPP: printed.
 - `job-state=completed`, `PagesPrinted=1`, `TotalPages` updated.
 - Real PWG job: `width=4960 height=7015 bpp=8 bpl=4960 cs=18 comp=0`.
@@ -583,4 +583,4 @@ Server build:
 - Installer/service patches (`patch-installer-0.0.59.ps1`,
   `patch-service-name.ps1`) are kept for history.
 
-TheLane is not needed for a normal `v0.4.0` install.
+TheLane is not needed for a normal `v0.4.1` install.

@@ -2,11 +2,11 @@
 
 Все скрипты рассчитаны на **elevated PowerShell** (кроме явно указанных).
 
-## Основные (v0.4.0)
+## Основные (v0.4.1)
 
 | Скрипт | Назначение |
 |---|---|
-| `install-ipp-server.ps1` | Установить `capt_ipp_server.exe` как службу `CanonCAPTIPP`, создать очередь `Canon LBP-810-1120`, проверить `printer-uuid`, напечатать тест. Опции: `-Port`, `-FitPages`, `-NoTestPage`, `-WorkerPath`. |
+| `install-ipp-server.ps1` | Установить `capt_ipp_server.exe` как службу `CanonCAPTIPP`, создать очередь `Canon LBP-1120`, проверить `printer-uuid`, напечатать тест. Опции: `-Port`, `-FitPages`, `-NoTestPage`, `-WorkerPath`. |
 | `uninstall-ipp-server.ps1` | Удалить службу, очередь, WSD-порт и файлы. TheLane не трогает. |
 
 Установка:
@@ -44,7 +44,7 @@ cmake --build build --config Release
 ## Legacy (TheLane 0.0.59)
 
 Оставлены для истории и восстановления старого пути. Для штатной работы
-`v0.4.0` не нужны.
+`v0.4.1` не нужны.
 
 | Скрипт | Назначение |
 |---|---|
