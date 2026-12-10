@@ -57,24 +57,32 @@ if (-not (Get-NetTCPConnection -LocalPort 18631 -State Listen -ErrorAction Silen
     throw "Offline IPP endpoint did not start. Host log: $log"
 }
 
+# Add-Printer -IppURL asks the offline IPP endpoint for attributes and creates
+# the queue name from printer-name ("Canon LBP-810"). Do not pass -Name: the
+# Add-Printer parameter sets are mutually exclusive.
 try {
-    $class = Get-CimClass -Namespace root/StandardCimv2 -ClassName MSFT_Printer
-    Invoke-CimMethod -InputObject $class -MethodName AddByAdaptivePort -Arguments @{
-        Name = 'Canon LBP-810'
-        IppUrl = 'http://127.0.0.1:18631/ipp/print'
-        Location = 'Local USB via CAPT (CanonCAPT_LBP810; IPP 127.0.0.1:18631)'
-        Comment = 'Canon CAPT Driver - local USB printing'
-        Shared = $false
-    } | Out-Null
+    Add-Printer -IppURL 'http://127.0.0.1:18631/ipp/print' -ErrorAction Stop
 } catch {
-    Write-Warning "AddByAdaptivePort: $($_.Exception.Message)"
+    Write-Warning "Add-Printer -IppURL: $($_.Exception.Message)"
 }
 
-if (-not (Get-Printer -Name 'Canon LBP-810' -ErrorAction SilentlyContinue)) {
+$queue = Get-Printer -Name 'Canon LBP-810' -ErrorAction SilentlyContinue
+if (-not $queue) {
+    # Fallback if the IPP queue name differs: create a port explicitly.
+    try {
+        Add-PrinterPort -Name 'http://127.0.0.1:18631/ipp/print' -ErrorAction SilentlyContinue | Out-Null
+    } catch {
+        Write-Warning "Add-PrinterPort: $($_.Exception.Message)"
+    }
     Add-Printer -Name 'Canon LBP-810' -DriverName 'Microsoft IPP Class Driver' `
         -PortName 'http://127.0.0.1:18631/ipp/print' `
         -Comment 'Canon CAPT Driver - local USB printing' `
         -Location 'Local USB via CAPT (CanonCAPT_LBP810; IPP 127.0.0.1:18631)'
+} else {
+    try {
+        Set-Printer -Name 'Canon LBP-810' -Comment 'Canon CAPT Driver - local USB printing' `
+            -Location 'Local USB via CAPT (CanonCAPT_LBP810; IPP 127.0.0.1:18631)' -ErrorAction Stop
+    } catch {}
 }
 
 Stop-Service $serviceName -Force
