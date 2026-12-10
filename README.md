@@ -66,7 +66,27 @@ libcapt и документация.
 - Бинарники не подписаны; проверяйте SHA-256.
 - Проект не связан с Canon. Используйте на свой риск.
 
-## Благодарности
+---
+
+## English (short)
+
+Local IPP bridge for Canon CAPT v1 printers **LBP-810 / LBP-1120** on
+Windows 11 x64. No TheLane, no INF driver, no kernel-mode code.
+
+```powershell
+.\capt_ipp_server.exe --install     # service + queue + test page
+.\capt_ipp_server.exe --uninstall   # remove everything
+Get-Printer -Name 'Canon LBP-810-1120'
+```
+
+Full documentation: [`docs/en/INSTALL.md`](docs/en/INSTALL.md),
+[`docs/en/REFERENCE.md`](docs/en/REFERENCE.md).
+
+Our code is MIT; libcapt is BSD-2-Clause. Not affiliated with Canon.
+
+---
+
+## Благодарности / Acknowledgments
 
 Огромное спасибо авторам и проектам, чьи программы и спецификации
 использованы в этом репозитории:
@@ -87,25 +107,3 @@ libcapt и документация.
 Лицензии: наш код — MIT (`LICENSE`), `libcapt` — BSD-2-Clause
 (`third_party/libcapt/LICENSE`).
 
----
-
-## English (short)
-
-Local IPP bridge for Canon CAPT v1 printers **LBP-810 / LBP-1120** on
-Windows 11 x64. No TheLane, no INF driver, no kernel-mode code.
-
-```powershell
-.\capt_ipp_server.exe --install     # service + queue + test page
-.\capt_ipp_server.exe --uninstall   # remove everything
-Get-Printer -Name 'Canon LBP-810-1120'
-```
-
-Full documentation: [`docs/en/INSTALL.md`](docs/en/INSTALL.md),
-[`docs/en/REFERENCE.md`](docs/en/REFERENCE.md).
-
-Thanks to [@darkvision77](https://github.com/darkvision77) for
-[libcapt](https://github.com/darkvision77/libcapt) (BSD-2-Clause), the
-[PWG](https://github.com/istopwg) for the Raster specification, and Microsoft
-for the inbox IPP class driver.
-
-Our code is MIT; libcapt is BSD-2-Clause. Not affiliated with Canon.
