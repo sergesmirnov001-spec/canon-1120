@@ -66,11 +66,14 @@ Start-Sleep -Seconds 3
 
 $base = Get-Printer -Name 'Canon LBP-810' -ErrorAction SilentlyContinue
 if ($base) {
+    Get-Printer -Name 'LBP-810-1120' -ErrorAction SilentlyContinue |
+        ForEach-Object { Remove-Printer -Name 'LBP-810-1120' -Confirm:$false -ErrorAction SilentlyContinue }
     try {
         Add-Printer -Name 'LBP-810-1120' -DriverName 'Microsoft IPP Class Driver' `
             -PortName $base.PortName `
             -Comment 'Canon LBP-810/1120 - local USB via CAPT' `
             -Location 'LBP-810/1120 (IPP 127.0.0.1:18631)'
+        try { (New-Object -ComObject WScript.Network).SetDefaultPrinter('LBP-810-1120') } catch {}
     } catch {
         Write-Warning "Alias queue: $($_.Exception.Message)"
     }
