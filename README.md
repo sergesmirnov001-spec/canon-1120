@@ -75,11 +75,14 @@ libcapt и документация.
   автор [libcapt](https://github.com/darkvision77/libcapt), реализации
   CAPT v1 и SCoA (BSD-2-Clause). На нём держится вся печать.
 - **ISTO Printer Working Group (PWG)** — спецификация
-  [PWG Raster](https://www.pwg.org/), формат `image/pwg-raster`.
+  [PWG Raster](https://www.pwg.org/), формат `image/pwg-raster`;
+  GitHub: [github.com/istopwg](https://github.com/istopwg).
 - **TheLane / Canon CAPT Driver 0.0.59** — закрытая сторонняя служба,
-  использовалась как референс IPP-слоя; её код в репозиторий не входит.
+  использовалась как референс IPP-слоя; её код в репозиторий не входит,
+  публичного Git-репозитория нет.
 - **Microsoft** — `Microsoft IPP Class Driver`, `usbprint.sys`, Windows SDK;
-  это платформенные компоненты Windows, а не код проекта.
+  это платформенные компоненты Windows, а не код проекта; публичного
+  Git-репозитория драйвера нет.
 
 Лицензии: наш код — MIT (`LICENSE`), `libcapt` — BSD-2-Clause
 (`third_party/libcapt/LICENSE`).
@@ -101,7 +104,8 @@ Full documentation: [`docs/en/INSTALL.md`](docs/en/INSTALL.md),
 [`docs/en/REFERENCE.md`](docs/en/REFERENCE.md).
 
 Thanks to [@darkvision77](https://github.com/darkvision77) for
-[libcapt](https://github.com/darkvision77/libcapt) (BSD-2-Clause), the PWG
-for the Raster specification, and Microsoft for the inbox IPP class driver.
+[libcapt](https://github.com/darkvision77/libcapt) (BSD-2-Clause), the
+[PWG](https://github.com/istopwg) for the Raster specification, and Microsoft
+for the inbox IPP class driver.
 
 Our code is MIT; libcapt is BSD-2-Clause. Not affiliated with Canon.
