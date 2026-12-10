@@ -1,7 +1,7 @@
 # Canon LBP-810/1120 — технический reference
 
-Документ описывает внутреннее устройство моста: CAPT v1, USBPRINT, PWG Raster,
-libcapt, worker, службу TheLane и все локальные патчи. Руководство по установке —
+Документ описывает внутреннее устройство моста: собственный IPP-сервер,
+worker, CAPT v1, USBPRINT, PWG Raster и libcapt. Руководство по установке —
 `docs/ru/INSTALL.md`.
 
 ---
@@ -11,26 +11,58 @@ libcapt, worker, службу TheLane и все локальные патчи. �
 | Компонент | Роль |
 |---|---|
 | Windows Spooler + Microsoft IPP Class Driver | Рендерит страницу в PWG Raster и отправляет IPP |
-| TheLane `capt_queue_service.exe` | IPP-сервер на `127.0.0.1:18631`, очередь, журнал заданий |
-| `capt_pwg_worker.exe` | PWG → 1-bit → SCoA → CAPT, USBPRINT |
+| `capt_ipp_server.exe` | IPP 1.1/2.0 сервер на `127.0.0.1:20631`, очередь заданий, служба `CanonCAPTIPP` |
+| встроенный worker | PWG → 1-bit → SCoA → CAPT v1, USBPRINT |
 | `libcapt` | CAPT v1 + SCoA |
 | `usbprint.sys` | USB printer class driver |
 
 Поток задания:
 
 ```
-spooler -> IPP Print-Job -> job.pwg -> worker --native-pwg-session-stream
+spooler -> IPP Print-Job / Create-Job+Send-Document
+        -> job-N.pwg -> embedded worker --native-pwg-session-stream
         -> USBPRINT -> CAPT commands -> printer
 ```
 
-Служба вызывает worker так:
+Служба `CanonCAPTIPP` запускает worker так:
 
 ```
-"C:\Program Files\CanonCAPTDriver\bin\capt_usb_worker.exe" ^
-  --native-pwg-session-stream "C:\ProgramData\CanonCAPTDriver\acceptance\native-queue-v2\<guid>.pwg"
+C:\ProgramData\CanonCAPTIPP\capt_pwg_worker_<hash>.exe ^
+  --native-pwg-session-stream "C:\ProgramData\CanonCAPTIPP\job-N.pwg"
 ```
 
-Рабочий каталог — `C:\Windows\system32`; stdin/stdout/stderr — pipes.
+Worker встроен в `capt_ipp_server.exe` как `RCDATA`-ресурс и извлекается при
+старте. Отдельный `capt_pwg_worker.exe` можно передать через `--worker` для
+разработки.
+
+### 1.1. Служба и параметры
+
+| Параметр | Значение |
+|---|---|
+| Имя службы | `CanonCAPTIPP` |
+| Аккаунт | `LocalSystem` |
+| Автозапуск | `Automatic` |
+| Порт по умолчанию | `20631` |
+| IPP URL | `http://127.0.0.1:20631/ipp/print` |
+| Рабочий каталог | `C:\ProgramData\CanonCAPTIPP` |
+| Бинарник | `C:\Program Files\CanonCAPTIPP\capt_ipp_server.exe` |
+| Очередь | `Canon LBP-810-1120` |
+
+CLI:
+
+```
+capt_ipp_server.exe --service  --port 20631 --workdir C:\ProgramData\CanonCAPTIPP
+capt_ipp_server.exe --console  --port 20631 --workdir <temp>
+```
+
+Флаги:
+
+- `--service` — запуск через SCM (`StartServiceCtrlDispatcher`);
+- `--console` — обычный процесс;
+- `--port <n>` — порт (по умолчанию 20631);
+- `--worker <path>` — внешний worker вместо встроенного;
+- `--workdir <path>` — каталог для `job-N.pwg`, логов и извлечённого worker;
+- `--printer-name <name>` — IPP `printer-name`.
 
 ---
 
@@ -95,7 +127,8 @@ struct capt_packet {
 | `A6 E0 04 00` | go offline |
 | `A9 E0 04 00` | release unit |
 
-Точные последовательности — в `libcapt::BasicCaptPrinter` и `printpbm` примере.
+Точные последовательности — в `libcapt::BasicCaptPrinter` и примере
+`printpbm`.
 
 ### 3.3. Статус
 
@@ -246,7 +279,113 @@ area. libcapt не валидирует эти поля, в отличие от 
 
 ---
 
-## 6. Worker
+## 6. IPP-сервер
+
+`src/capt_ipp_server.cpp` — Winsock-сервер, один поток на соединение.
+
+### 6.1. HTTP
+
+- принимает только `POST`;
+- читает `Content-Length` или `Transfer-Encoding: chunked`;
+- отвечает на `Expect: 100-continue`;
+- лимит тела — 200 MB;
+- ответ: `HTTP/1.1 200 OK`, `Content-Type: application/ipp`,
+  `Connection: close`.
+
+### 6.2. IPP-операции
+
+| Код | Операция | Поведение |
+|---|---|---|
+| `0x0002` | `Print-Job` | Сохраняет документ, запускает worker, ждёт завершения |
+| `0x0004` | `Validate-Job` | Проверяет формат и параметры |
+| `0x0005` | `Create-Job` | Создаёт задание, state=3 (pending) |
+| `0x0006` | `Send-Document` | Сохраняет PWG, запускает worker, state=9/8 |
+| `0x0008` | `Cancel-Job` | state=7, reason `job-canceled-by-user` |
+| `0x0009` | `Get-Job-Attributes` | Возвращает state, pages, copies |
+| `0x000A` | `Get-Jobs` | Список заданий |
+| `0x000B` | `Get-Printer-Attributes` | Возможности и identity |
+
+`Send-Document` использует `job.copies`, сохранённый в `Create-Job`.
+`Print-Job` берёт `copies` из атрибута запроса (1..99).
+
+Для каждой копии worker запускается отдельно; после каждой копии
+обновляются `job-impressions` и `job-impressions-completed`.
+
+### 6.3. Атрибуты принтера
+
+Ключевые атрибуты `Get-Printer-Attributes`:
+
+| Атрибут | Значение |
+|---|---|
+| `printer-name` | `Canon LBP-810-1120 IPP` |
+| `printer-info` | `Canon LBP-810/1120 CAPT IPP` |
+| `printer-make-and-model` | `Canon LBP-810-1120` |
+| `printer-location` | `Local USB via CAPT IPP, port 20631` |
+| `printer-device-id` | `MFG:Canon;MDL:LBP-1120;CMD:CAPT;SN:CAPTIPP-20631;` |
+| `printer-uuid` | `urn:uuid:<hash>` |
+| `document-format-supported` | `image/pwg-raster` |
+| `pwg-raster-document-type-supported` | `sgray_8` |
+| `pwg-raster-document-resolution-supported` | `600x600` |
+| `color-supported` | `false` |
+| `copies-default` | `1` |
+
+Windows создаёт очередь из `printer-make-and-model`; поэтому очередь
+называется `Canon LBP-810-1120`. `LBP-810/1120` остаётся в
+`printer-info`/описании.
+
+`printer-uuid` вычисляется из FNV/`std::hash` строки
+`"CanonLBP8101120" + port`. UUID стабилен для данного порта и сборки.
+Пустой UUID — причина ошибки Windows «WSD/IPP printer is not available».
+
+### 6.4. Состояния задания
+
+| State | Значение |
+|---|---|
+| 3 | pending |
+| 4 | processing |
+| 7 | canceled |
+| 8 | aborted |
+| 9 | completed |
+
+`job-state-reasons`:
+
+- `job-queued`;
+- `job-printing`;
+- `job-completed-successfully`;
+- `job-stopped`;
+- `job-canceled-by-user`.
+
+### 6.5. Service-режим
+
+`wmain` сначала инициализирует `g_workDir`, `g_workerPath` и `g_uuid`, затем
+вызывает `StartServiceCtrlDispatcherW`. Это важно: если инициализация
+находится после service-ветки, служба отдаёт пустой `printer-uuid`, и
+`Add-Printer -IppURL` падает. Ошибка была найдена и исправлена в `v0.2.0`.
+
+`serviceMain`:
+
+1. `RegisterServiceCtrlHandlerExW`.
+2. `SERVICE_START_PENDING` → `SERVICE_RUNNING`.
+3. `runServer()`.
+4. `SERVICE_STOPPED`.
+
+Остановка: `SERVICE_CONTROL_STOP` → `g_stop=true` + `g_stopEvent`.
+
+### 6.6. Worker внутри exe
+
+При сборке worker копируется в `capt_pwg_worker_embed.exe` и подключается к
+серверу как ресурс `RCDATA` (id 101). При старте сервер:
+
+1. Находит ресурс.
+2. Считает FNV-1a хеш.
+3. Извлекает в `capt_pwg_worker_<hash>.exe` (если файла нет).
+4. Запускает его через `cmd.exe /c ... > job-N.pwg.log 2>&1`.
+
+Хеш в имени исключает конфликт с запущенным worker при обновлении.
+
+---
+
+## 7. Worker
 
 CLI:
 
@@ -280,94 +419,58 @@ capt_pwg_worker.exe --native-pwg-session-stream <file.pwg>
 Exit codes: 0 успех; 2 usage; 3 PWG open; 4 decode; 5 no USBPRINT; 6 print
 failure.
 
-Служба парсит progress/confirm-строки и закрывает job как `complete`.
+Сервер читает stdout worker’а, пишет его в `server.log` и закрывает job как
+`completed` только после `NATIVE_STREAM_COMPLETED`.
+
+### 7.1. Ожидание бумаги
+
+Если `GetStatus` возвращает `NO_PRINT_PAPER`, worker не падает и не
+завершает задание: он спит и повторяет статус, пока бумага не появится.
+Это позволяет дозаправить лоток и получить страницу без повторной отправки.
+
+### 7.2. `MIS_PRINT`
+
+Перед печатью worker вызывает `ClearError`/`ClearMisprint` и ждёт
+`UNIT_FREE`. Если ошибка не сбрасывается, задание завершается с ошибкой;
+проверьте принтер и питание.
 
 ---
 
-## 7. Служба TheLane и очередь
+## 8. Очередь Windows и WSD/IPP-порт
 
-- Имя службы: `CanonCAPTDriver`.
-- Бинарник: `C:\Program Files\CanonCAPTDriver\bin\capt_queue_service.exe`.
-- Аккаунт: `NT SERVICE\CanonCAPTDriver`.
-- Режимы:
-  - `--cpp-offline-acceptance` — IPP listener, без USB;
-  - `--cpp-native-acceptance` — реальная печать.
-- Порт: `http://127.0.0.1:18631/ipp/print`.
-- Очередь: `Microsoft IPP Class Driver`, WSD-порт (`IPP Port`,
-  `WSD Port Monitor`).
-- Служба при старте проверяет очередь `Canon LBP-810` и порт; иначе
-  `CAPT IPP route not verified`.
+`Add-Printer -IppURL http://127.0.0.1:20631/ipp/print` создаёт:
 
-Состояние задания:
+- WSD-порт `WSD-<guid>` с монитором `WSD Port Monitor`;
+- очередь с драйвером `Microsoft IPP Class Driver`;
+- ключ порта:
+  `HKLM\SYSTEM\CurrentControlSet\Control\Print\Monitors\WSD Port\Ports\WSD-<guid>`
+  со значениями `Printer UUID`, `Install Protocol`, `IPP PortId`;
+- ключ очереди:
+  `HKLM\SYSTEM\CurrentControlSet\Control\Print\Printers\Canon LBP-810-1120`.
 
-- `CPP_QUEUE_FINAL ... state=9 blocked=0` — complete;
-- `state=8 blocked=1` — blocked/uncertain (нет бумаги, замятие, ошибка).
+Особенности:
 
----
-
-## 8. Патчи TheLane 0.0.59
-
-### 8.1. Установщик
-
-SHA-256:
-
-```
-0555D48F9BF4D94DF575E50EE7D8B4DE0D9AA36EB2F76681F982E68D57CEA51D
-```
-
-`Preflight()` IL: `call AssertNoLegacyTask()` по offset `0xBD4`:
-
-```
-28 59 00 00 06  ->  00 00 00 00 00
-```
-
-Скрипт: `scripts/patch-installer-0.0.59.ps1`.
-
-### 8.2. Имя очереди в службе
-
-`capt_queue_service.exe` 0.0.59:
-
-- ASCII `Canon LBP-810` @ `0x57D78`;
-- UTF-16 `Canon LBP-810` @ `0x57E50`.
-
-Можно заменить на `LBP-810-1120` (13 символов, столько же). Но одной строки
-недостаточно: WSD-порт кэширует имя; при смене имени нужно пересоздать порт
-через offline-режим. Скрипт: `scripts/patch-service-name.ps1`.
-
-### 8.3. Offline-режим
-
-Запуск `capt_queue_service.exe --cpp-offline-acceptance` обычным процессом
-завершается service-specific error (1063). Offline-режим работает только через
-SCM: временно изменить `PathName` службы, `Start-Service`, создать очередь,
-остановить, вернуть native. Это делают `recover-queue.ps1`,
-`finish-clean-install.ps1`.
-
-### 8.4. Комбинированное имя
-
-Windows не разрешает `/` в имени принтера. Используется
-`Canon LBP-810-1120` (дефис). Служба ожидает `Canon LBP-810` при старте,
-поэтому startup-task `CanonCAPT-CombinedName` делает swap:
-
-```
-boot -> wait spooler -> stop service -> rename combined->810
-     -> start service -> wait listener -> rename 810->combined -> default
-```
-
-Скрипт задачи: `C:\Program Files\CanonCAPTDriver\bin\startup-swap.ps1`.
-Лог: `C:\ProgramData\CanonCAPTDriver\acceptance\startup-swap.log`.
+- имя очереди берётся из `printer-make-and-model`;
+- `Add-Printer` не переиспользует старый WSD-порт с другим URL;
+- при ошибке «WSD/IPP printer is not available» проверьте службу, порт и
+  `printer-uuid`;
+- после удаления очереди удаляйте и WSD-порт, иначе возможны конфликты;
+- переименование очереди на том же WSD-порту может нарушить диспетчеризацию
+  (проверено на TheLane); создавайте очередь заново.
 
 ---
 
 ## 9. Проверенные результаты
 
 - Прямой `printpbm_usb` на LBP-1120: страница «ARM Cortex M0» напечатана.
-- Сервисное задание 10:
-  - `JobStatus Complete`, `PagesPrinted 1`;
-  - journal `create/receive/store/intent/complete`;
-  - `host.log`: `CPP_QUEUE_FINAL ... state=9 blocked=0`.
+- IPP-очередь `Canon LBP-810-1120`: создаётся, `PrinterStatus=Normal`.
+- Текстовая страница через IPP: напечатана.
+- `job-state=completed`, `PagesPrinted=1`, `TotalPages` обновляется.
 - PWG реального задания: `width=4960 height=7015 bpp=8 bpl=4960 cs=18 comp=0`.
-- Декодирование reversed PackBits: 7015 строк, 88 уникальных, файл 20774 байт
-  полностью израсходован.
+- Декодирование reversed PackBits: 7015 строк, файл полностью израсходован.
+- Single-exe: служба без `--worker` извлекает
+  `capt_pwg_worker_<hash>.exe`, хеш совпадает с `capt_pwg_worker.exe`.
+- Служба на 20631: тестовая страница «CANON 20631 SERVICE TEST» напечатана.
 
 ---
 
@@ -381,12 +484,46 @@ cmake --build build --config Release
 Требования: MSVC C++23, CMake ≥ 3.21. `third_party/libcapt` — BSD-2.
 Наш код — MIT.
 
+Выходы:
+
+- `capt_ipp_server.exe` — один самодостаточный exe (worker внутри);
+- `capt_pwg_worker.exe` — внешний worker для разработки;
+- `printpbm_usb.exe`, `getstatus_usb.exe`, `pwgdecode.exe`,
+  `rawstatus.exe`, `rawseq.exe`, `worker_logger.exe` — диагностика.
+
+Сборка сервера:
+
+1. `capt_pwg_worker` собирается первым.
+2. `capt_pwg_worker_embed.exe` копируется в build-каталог.
+3. Генерируется `capt_ipp_server.rc` с `101 RCDATA "<path>"`.
+4. `capt_ipp_server` компилируется и линкуется с `ws2_32`.
+
 ---
 
 ## 11. Ограничения и безопасность
 
 - CAPT v1, 600 dpi, A4/Letter, 1-bit, simplex.
 - Нет сканирования/расширенного статуса тонера.
+- Только `image/pwg-raster`; XPS/PDF напрямую не принимаются.
+- Один принтер на экземпляр сервера.
 - TheLane installer/service закрыты и не входят в репозиторий.
 - Всё не подписано; проверяйте SHA-256; подпись Authenticode рекомендуется.
-- IPP слушает только loopback.
+- IPP слушает только loopback (`127.0.0.1`).
+- Служба работает как LocalSystem; не ослабляйте ACL на
+  `C:\ProgramData\CanonCAPTIPP`.
+
+---
+
+## 12. TheLane: историческая справка
+
+- Имя службы: `CanonCAPTDriver`.
+- Бинарник: `C:\Program Files\CanonCAPTDriver\bin\capt_queue_service.exe`.
+- Порт: `http://127.0.0.1:18631/ipp/print`.
+- Очередь: `Canon LBP-810`.
+- Worker поддерживает только LBP-810 и неверно обрабатывает частичные
+  задания/копии.
+- Наши скрипты установки отключают службу, но не удаляют файлы.
+- Патчи installer/service (`patch-installer-0.0.59.ps1`,
+  `patch-service-name.ps1`) оставлены для истории.
+
+Для штатной работы `v0.2.0` TheLane не нужен.

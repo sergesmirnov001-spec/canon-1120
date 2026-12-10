@@ -289,8 +289,31 @@ static bool printPages(const std::vector<DecodedPage>& pages, const std::wstring
     DummyStopToken stopToken(stopSource);
 
     try {
+        bool reserved = false;
         for (int wait = 0; wait < 300; ++wait) {
             auto status = printer.GetStatus();
+            std::fprintf(stderr, "status basic=0x%02X paper=0x%02X engine=0x%04X\n",
+                static_cast<unsigned>(status.Basic), status.PaperAvailableBits,
+                static_cast<unsigned>(status.Engine));
+
+            if (!reserved) {
+                try {
+                    printer.ReserveUnit();
+                    reserved = true;
+                } catch (const std::exception& e) {
+                    std::fprintf(stderr, "reserve not ready: %s\n", e.what());
+                }
+            }
+
+            if (reserved && (status.ClearErrorNeeded() || status.Misprint())) {
+                try {
+                    printer.ClearError(&status);
+                    status = printer.GetStatus();
+                } catch (const std::exception& e) {
+                    std::fprintf(stderr, "clear error failed: %s\n", e.what());
+                }
+            }
+
             const char* reason = nullptr;
             if ((status.Engine & EngineReadyStatus::JAM) != 0) {
                 reason = "media-jam";
@@ -301,20 +324,19 @@ static bool printPages(const std::vector<DecodedPage>& pages, const std::wstring
             } else if (!status.Ready()) {
                 reason = "none";
             }
-            std::fprintf(stderr, "status basic=0x%02X paper=0x%02X engine=0x%04X\n",
-                static_cast<unsigned>(status.Basic), status.PaperAvailableBits,
-                static_cast<unsigned>(status.Engine));
-            if (reason == nullptr) {
+            if (reason == nullptr && status.Ready()) {
                 break;
             }
-            std::printf("CAPT_WORKER_WAIT %s\n", reason);
+            std::printf("CAPT_WORKER_WAIT %s\n", reason != nullptr ? reason : "none");
             std::fflush(stdout);
             std::this_thread::sleep_for(1s);
             if (wait == 299) {
                 return false;
             }
         }
-        printer.ReserveUnit();
+        if (!reserved) {
+            printer.ReserveUnit();
+        }
         printer.ClearError();
         std::puts("CAPT_WORKER_PROGRESS 1");
         std::fflush(stdout);

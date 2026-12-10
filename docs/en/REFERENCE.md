@@ -1,7 +1,7 @@
 # Canon LBP-810/1120 — technical reference
 
-This document describes the bridge internals: CAPT v1, USBPRINT, PWG Raster,
-libcapt, the worker, the TheLane service, and local patches. Installation guide:
+This document describes the internals of the bridge: our IPP server, worker,
+CAPT v1, USBPRINT, PWG Raster and libcapt. The installation guide is
 `docs/en/INSTALL.md`.
 
 ---
@@ -10,33 +10,65 @@ libcapt, the worker, the TheLane service, and local patches. Installation guide:
 
 | Component | Role |
 |---|---|
-| Windows Spooler + Microsoft IPP Class Driver | Renders the page as PWG Raster and sends IPP |
-| TheLane `capt_queue_service.exe` | IPP server on `127.0.0.1:18631`, queue, job journal |
-| `capt_pwg_worker.exe` | PWG → 1-bit → SCoA → CAPT over USBPRINT |
+| Windows Spooler + Microsoft IPP Class Driver | Renders the page to PWG Raster and sends IPP |
+| `capt_ipp_server.exe` | IPP 1.1/2.0 server on `127.0.0.1:20631`, job queue, `CanonCAPTIPP` service |
+| embedded worker | PWG → 1-bit → SCoA → CAPT v1, USBPRINT |
 | `libcapt` | CAPT v1 + SCoA |
 | `usbprint.sys` | USB printer class driver |
 
 Job flow:
 
 ```
-spooler -> IPP Print-Job -> job.pwg -> worker --native-pwg-session-stream
+spooler -> IPP Print-Job / Create-Job+Send-Document
+        -> job-N.pwg -> embedded worker --native-pwg-session-stream
         -> USBPRINT -> CAPT commands -> printer
 ```
 
-The service invokes the worker as:
+The `CanonCAPTIPP` service runs the worker as:
 
 ```
-"C:\Program Files\CanonCAPTDriver\bin\capt_usb_worker.exe" ^
-  --native-pwg-session-stream "C:\ProgramData\CanonCAPTDriver\acceptance\native-queue-v2\<guid>.pwg"
+C:\ProgramData\CanonCAPTIPP\capt_pwg_worker_<hash>.exe ^
+  --native-pwg-session-stream "C:\ProgramData\CanonCAPTIPP\job-N.pwg"
 ```
 
-Working directory: `C:\Windows\system32`; stdin/stdout/stderr are pipes.
+The worker is embedded in `capt_ipp_server.exe` as an `RCDATA` resource and
+extracted at startup. A separate `capt_pwg_worker.exe` can be supplied via
+`--worker` for development.
+
+### 1.1. Service and parameters
+
+| Parameter | Value |
+|---|---|
+| Service name | `CanonCAPTIPP` |
+| Account | `LocalSystem` |
+| Start mode | `Automatic` |
+| Default port | `20631` |
+| IPP URL | `http://127.0.0.1:20631/ipp/print` |
+| Work directory | `C:\ProgramData\CanonCAPTIPP` |
+| Binary | `C:\Program Files\CanonCAPTIPP\capt_ipp_server.exe` |
+| Queue | `Canon LBP-810-1120` |
+
+CLI:
+
+```
+capt_ipp_server.exe --service  --port 20631 --workdir C:\ProgramData\CanonCAPTIPP
+capt_ipp_server.exe --console  --port 20631 --workdir <temp>
+```
+
+Flags:
+
+- `--service` — run through SCM (`StartServiceCtrlDispatcher`);
+- `--console` — run as a normal process;
+- `--port <n>` — port (default 20631);
+- `--worker <path>` — external worker instead of the embedded one;
+- `--workdir <path>` — directory for `job-N.pwg`, logs and the extracted worker;
+- `--printer-name <name>` — IPP `printer-name`.
 
 ---
 
 ## 2. Hardware and USB
 
-| Item | Value |
+| Parameter | Value |
 |---|---|
 | LBP-810 USB | `VID_04A9&PID_260A` |
 | LBP-1120 USB | `VID_04A9&PID_262B` |
@@ -50,8 +82,8 @@ Device path:
 \\?\USB#VID_04A9&PID_262B#<instance>#{28d78fad-5a12-11d1-ae5b-0000f803a8c2}
 ```
 
-`UsbPrintStreambuf` enumerates the interface via SetupAPI, so the instance ID may
-change after reconnecting.
+`UsbPrintStreambuf` enumerates the interface through SetupAPI, so the
+instance ID may change after a reconnect.
 
 ---
 
@@ -59,23 +91,23 @@ change after reconnecting.
 
 ### 3.1. Command format
 
-All integers are little-endian:
+All numbers are little-endian. A command:
 
 ```c
 struct capt_packet {
     uint16_t opcode;   // 0xA0A0, 0xA1A1, ...
-    uint16_t size;     // total size including the 4-byte header
+    uint16_t size;     // total size, including the 4-byte header
     uint8_t  payload[size - 4];
 };
 ```
 
 Example: `A0 A0 04 00` — status, no payload.
 
-Printer replies use the same format. Replies longer than 6 bytes: USBPRINT
-returns a 6-byte prefix first, then `size-6` bytes.
+The printer reply uses the same format. Replies can be longer than 6 bytes;
+USBPRINT returns a 6-byte prefix first, then the remaining `size-6` bytes.
 
-Some commands have no reply; do not wait for one. Some firmware replies encode
-the size as BCD instead of binary.
+Some commands have no reply; do not wait for one after them. Some replies may
+use a BCD size (firmware bug).
 
 ### 3.2. Common commands
 
@@ -95,14 +127,14 @@ the size as BCD instead of binary.
 | `A6 E0 04 00` | go offline |
 | `A9 E0 04 00` | release unit |
 
-Exact sequences live in `libcapt::BasicCaptPrinter` and the `printpbm` example.
+Exact sequences are in `libcapt::BasicCaptPrinter` and the `printpbm` example.
 
 ### 3.3. Status
 
 `ExtendedStatus` (libcapt): `Basic`, `Aux`, `Controller`, `Engine`,
 `PaperAvailableBits`, counters `Start/Printing/Shipped/Printed`.
 
-`Basic` bits:
+Main `Basic` bits:
 
 - `0x02 NOT_READY`
 - `0x04 CMD_BUSY`
@@ -132,10 +164,11 @@ Exact sequences live in `libcapt::BasicCaptPrinter` and the `printpbm` example.
 
 1. `SetupDiGetClassDevsW(GUID_DEVINTERFACE_USBPRINT)`.
 2. `CreateFileW(..., GENERIC_READ|GENERIC_WRITE, 0, OPEN_EXISTING, FILE_FLAG_OVERLAPPED)`.
-3. `IOCTL_USBPRINT_GET_PROTOCOL`; if not 2, `IOCTL_USBPRINT_SET_PROTOCOL` = 2 (BIDI).
-4. `drainPending()` — read and discard leftover packets (important after prior commands).
+3. `IOCTL_USBPRINT_GET_PROTOCOL`; if not 2 — `IOCTL_USBPRINT_SET_PROTOCOL` = 2 (BIDI).
+4. `drainPending()` — read and discard pending packets (important after
+   previous commands).
 5. Read: 6-byte prefix, parse `size`, read `size-6`.
-6. Write: whole command; `Sleep(10)` after write.
+6. Write: the whole command; `Sleep(10)` after writing.
 7. Overlapped I/O with 10 s timeouts; `CancelIoEx` on timeout.
 
 `libcapt` uses `std::iostream`; `UsbPrintStreambuf` implements
@@ -148,7 +181,7 @@ Exact sequences live in `libcapt::BasicCaptPrinter` and the `printpbm` example.
 The file starts with `RaS2` (4 bytes), then a 1796-byte **big-endian** header,
 then rows.
 
-Header fields (offset from header start):
+Header fields (offset from the start of the header):
 
 | Offset | Field |
 |---|---|
@@ -166,7 +199,7 @@ Header fields (offset from header start):
 | 400 | cupsColorSpace |
 | 404 | cupsCompression |
 
-Real LBP-1120 text job:
+Example from a real LBP-1120 job (text):
 
 ```
 width=4960 height=7015 bpp=8 bytesPerLine=4960
@@ -175,14 +208,14 @@ colorSpace=18 (sgray_8) compression=0 dpi=600x600
 
 ### 4.1. Row encoding
 
-- 1 byte `repeat` — the row is repeated `repeat+1` times.
+- 1 byte `repeat` — the row repeats `repeat+1` times.
 - Then **reversed PackBits** (important: not standard):
   - `code < 128`: repeat the next byte `code+1` times;
   - `code > 128`: copy the next `257-code` bytes;
   - `code == 128`: no-op.
 - Exactly `cupsBytesPerLine` bytes per row.
 
-The `compression` field may be 0 while the data is still PackBits; do not rely
+The `compression` field may be 0, but the data is still PackBits; do not rely
 on it. Standard PackBits (literal for `<128`) does not work on these files.
 
 ### 4.2. Conversion to 1-bit
@@ -193,7 +226,7 @@ on it. Standard PackBits (literal for `<128`) does not work on these files.
 bit = (pixel < 128) ? 1 : 0;  // 1 = black
 ```
 
-MSB-first, `width/8` bytes per row. For 1-bit input, copy the row as-is.
+MSB-first, `width/8` bytes per row. For 1-bit input the row is copied as-is.
 
 ### 4.3. PageParams
 
@@ -214,9 +247,9 @@ PaperWidth     = 4960
 PaperHeight    = 7014
 ```
 
-`ImageLines` may be 7015 while `PaperHeight` is 7014; the printer clips to the
-printable area. libcapt does not validate these fields; the closed TheLane
-worker did.
+`ImageLines` may be 7015 and `PaperHeight` 7014; the printer clips to the
+printable area. libcapt does not validate these fields, unlike the closed
+worker.
 
 ---
 
@@ -228,7 +261,7 @@ Used parts:
   `ClearError`, `GoOnline`, `WriteVideoData`, `WaitPrintEnd`,
   `GoOffline`, `ReleaseUnit`.
 - `Compression::ScoaStreambuf` — SCoA compressor (raw 1-bit → SCoA).
-- `Utility::BufferedPage` — buffered compressed page (seek/retry).
+- `Utility::BufferedPage` — compressed page buffer (allows retry/seek).
 - `Protocol::*` — CAPT commands.
 
 `WriteVideoData`:
@@ -238,15 +271,122 @@ Used parts:
 3. `IC_VIDEO_DATA` blocks (`A0 C0` + SCoA).
 4. `IC_END_PAGE` (`A2 D0`).
 
-Before that, the worker calls `ReserveUnit`, `ClearError`, `GoOnline`.
+Before this the worker calls `ReserveUnit`, `ClearError`, `GoOnline`.
 
-`Core/Internal/Integer.hpp` is fixed to `T value{}` instead of an uninitialized
-variable; otherwise a short read caused UB and random opcodes (`0xF670`,
+In `Core/Internal/Integer.hpp`, `T value{}` replaced an uninitialized
+variable: a short read otherwise caused UB and “random” opcodes (`0xF670`,
 `0xF950`).
 
 ---
 
-## 6. Worker
+## 6. IPP server
+
+`src/capt_ipp_server.cpp` — a Winsock server, one thread per connection.
+
+### 6.1. HTTP
+
+- accepts `POST` only;
+- reads `Content-Length` or `Transfer-Encoding: chunked`;
+- answers `Expect: 100-continue`;
+- body limit — 200 MB;
+- response: `HTTP/1.1 200 OK`, `Content-Type: application/ipp`,
+  `Connection: close`.
+
+### 6.2. IPP operations
+
+| Code | Operation | Behaviour |
+|---|---|---|
+| `0x0002` | `Print-Job` | Stores the document, runs the worker, waits |
+| `0x0004` | `Validate-Job` | Validates format and parameters |
+| `0x0005` | `Create-Job` | Creates a job, state=3 (pending) |
+| `0x0006` | `Send-Document` | Stores PWG, runs the worker, state=9/8 |
+| `0x0008` | `Cancel-Job` | state=7, reason `job-canceled-by-user` |
+| `0x0009` | `Get-Job-Attributes` | Returns state, pages, copies |
+| `0x000A` | `Get-Jobs` | Job list |
+| `0x000B` | `Get-Printer-Attributes` | Capabilities and identity |
+
+`Send-Document` uses `job.copies` stored by `Create-Job`. `Print-Job` takes
+`copies` from the request (1..99).
+
+One worker pass runs per copy; `job-impressions` and
+`job-impressions-completed` are updated after each copy.
+
+### 6.3. Printer attributes
+
+Key `Get-Printer-Attributes` attributes:
+
+| Attribute | Value |
+|---|---|
+| `printer-name` | `Canon LBP-810-1120 IPP` |
+| `printer-info` | `Canon LBP-810/1120 CAPT IPP` |
+| `printer-make-and-model` | `Canon LBP-810-1120` |
+| `printer-location` | `Local USB via CAPT IPP, port 20631` |
+| `printer-device-id` | `MFG:Canon;MDL:LBP-1120;CMD:CAPT;SN:CAPTIPP-20631;` |
+| `printer-uuid` | `urn:uuid:<hash>` |
+| `document-format-supported` | `image/pwg-raster` |
+| `pwg-raster-document-type-supported` | `sgray_8` |
+| `pwg-raster-document-resolution-supported` | `600x600` |
+| `color-supported` | `false` |
+| `copies-default` | `1` |
+
+Windows creates the queue from `printer-make-and-model`; hence the queue is
+named `Canon LBP-810-1120`. `LBP-810/1120` stays in `printer-info`/the
+description.
+
+`printer-uuid` is derived from `std::hash` of
+`"CanonLBP8101120" + port`. It is stable for a given port and build. An empty
+UUID causes the Windows “WSD/IPP printer is not available” error.
+
+### 6.4. Job states
+
+| State | Meaning |
+|---|---|
+| 3 | pending |
+| 4 | processing |
+| 7 | canceled |
+| 8 | aborted |
+| 9 | completed |
+
+`job-state-reasons`:
+
+- `job-queued`;
+- `job-printing`;
+- `job-completed-successfully`;
+- `job-stopped`;
+- `job-canceled-by-user`.
+
+### 6.5. Service mode
+
+`wmain` initializes `g_workDir`, `g_workerPath` and `g_uuid` **before**
+calling `StartServiceCtrlDispatcherW`. This matters: if initialization is
+after the service branch, the service returns an empty `printer-uuid` and
+`Add-Printer -IppURL` fails. The bug was found and fixed in `v0.2.0`.
+
+`serviceMain`:
+
+1. `RegisterServiceCtrlHandlerExW`.
+2. `SERVICE_START_PENDING` → `SERVICE_RUNNING`.
+3. `runServer()`.
+4. `SERVICE_STOPPED`.
+
+Stop: `SERVICE_CONTROL_STOP` → `g_stop=true` + `g_stopEvent`.
+
+### 6.6. Worker inside the exe
+
+At build time the worker is copied to `capt_pwg_worker_embed.exe` and linked
+into the server as an `RCDATA` resource (id 101). At startup the server:
+
+1. Finds the resource.
+2. Computes an FNV-1a hash.
+3. Extracts it to `capt_pwg_worker_<hash>.exe` (if absent).
+4. Runs it via `cmd.exe /c ... > job-N.pwg.log 2>&1`.
+
+The hash in the filename avoids a conflict with a running worker during an
+update.
+
+---
+
+## 7. Worker
 
 CLI:
 
@@ -280,92 +420,59 @@ Flow:
 Exit codes: 0 success; 2 usage; 3 PWG open; 4 decode; 5 no USBPRINT; 6 print
 failure.
 
-The service parses progress/confirm lines and closes the job as `complete`.
+The server reads the worker stdout, writes it to `server.log` and completes
+the job only after `NATIVE_STREAM_COMPLETED`.
+
+### 7.1. Waiting for paper
+
+If `GetStatus` returns `NO_PRINT_PAPER`, the worker does not fail or finish
+the job: it sleeps and retries until paper appears. This allows refilling the
+tray and getting the page without resending the job.
+
+### 7.2. `MIS_PRINT`
+
+Before printing the worker calls `ClearError`/`ClearMisprint` and waits for
+`UNIT_FREE`. If the error does not clear, the job fails; check the printer
+and power-cycle it.
 
 ---
 
-## 7. TheLane service and queue
+## 8. Windows queue and WSD/IPP port
 
-- Service name: `CanonCAPTDriver`.
-- Binary: `C:\Program Files\CanonCAPTDriver\bin\capt_queue_service.exe`.
-- Account: `NT SERVICE\CanonCAPTDriver`.
-- Modes:
-  - `--cpp-offline-acceptance` — IPP listener, no USB;
-  - `--cpp-native-acceptance` — real printing.
-- Port: `http://127.0.0.1:18631/ipp/print`.
-- Queue: `Microsoft IPP Class Driver`, WSD port (`IPP Port`,
-  `WSD Port Monitor`).
-- At startup the service verifies the `Canon LBP-810` queue and port; otherwise
-  `CAPT IPP route not verified`.
+`Add-Printer -IppURL http://127.0.0.1:20631/ipp/print` creates:
 
-Job state:
+- a `WSD-<guid>` port with the `WSD Port Monitor`;
+- a queue with the `Microsoft IPP Class Driver`;
+- a port key:
+  `HKLM\SYSTEM\CurrentControlSet\Control\Print\Monitors\WSD Port\Ports\WSD-<guid>`
+  with `Printer UUID`, `Install Protocol`, `IPP PortId`;
+- a queue key:
+  `HKLM\SYSTEM\CurrentControlSet\Control\Print\Printers\Canon LBP-810-1120`.
 
-- `CPP_QUEUE_FINAL ... state=9 blocked=0` — complete;
-- `state=8 blocked=1` — blocked/uncertain (paper, jam, print error).
+Pitfalls:
 
----
-
-## 8. TheLane 0.0.59 patches
-
-### 8.1. Installer
-
-SHA-256:
-
-```
-0555D48F9BF4D94DF575E50EE7D8B4DE0D9AA36EB2F76681F982E68D57CEA51D
-```
-
-`Preflight()` IL: `call AssertNoLegacyTask()` at offset `0xBD4`:
-
-```
-28 59 00 00 06  ->  00 00 00 00 00
-```
-
-Script: `scripts/patch-installer-0.0.59.ps1`.
-
-### 8.2. Service queue name
-
-`capt_queue_service.exe` 0.0.59:
-
-- ASCII `Canon LBP-810` @ `0x57D78`;
-- UTF-16 `Canon LBP-810` @ `0x57E50`.
-
-A 13-character replacement such as `LBP-810-1120` fits. However, the WSD port
-caches the name; changing the string alone is not enough — the port/queue must
-be recreated through offline mode. Script: `scripts/patch-service-name.ps1`.
-
-### 8.3. Offline mode
-
-Running `capt_queue_service.exe --cpp-offline-acceptance` as a plain process
-exits with service-specific error 1063. Offline mode works only through SCM:
-temporarily change the service `PathName`, `Start-Service`, create the queue,
-stop, restore native. `recover-queue.ps1` and `finish-clean-install.ps1` do this.
-
-### 8.4. Combined name
-
-Windows printer names cannot contain `/`. The queue is named
-`Canon LBP-810-1120` (hyphen). The service expects `Canon LBP-810` at startup,
-so the `CanonCAPT-CombinedName` startup task swaps:
-
-```
-boot -> wait spooler -> stop service -> rename combined->810
-     -> start service -> wait listener -> rename 810->combined -> default
-```
-
-Startup script: `C:\Program Files\CanonCAPTDriver\bin\startup-swap.ps1`.
-Log: `C:\ProgramData\CanonCAPTDriver\acceptance\startup-swap.log`.
+- the queue name comes from `printer-make-and-model`;
+- `Add-Printer` does not reuse an old WSD port with a different URL;
+- on “WSD/IPP printer is not available”, check the service, the port and
+  `printer-uuid`;
+- after removing a queue, remove its WSD port too, otherwise conflicts are
+  possible;
+- renaming a queue on the same WSD port can break dispatch (verified with
+  TheLane); recreate the queue instead.
 
 ---
 
 ## 9. Verified results
 
-- Direct `printpbm_usb` on LBP-1120 printed the “ARM Cortex M0” page.
-- Service job 10:
-  - `JobStatus Complete`, `PagesPrinted 1`;
-  - journal `create/receive/store/intent/complete`;
-  - `host.log`: `CPP_QUEUE_FINAL ... state=9 blocked=0`.
+- Direct `printpbm_usb` on LBP-1120: the “ARM Cortex M0” page printed.
+- IPP queue `Canon LBP-810-1120`: created, `PrinterStatus=Normal`.
+- Text page through IPP: printed.
+- `job-state=completed`, `PagesPrinted=1`, `TotalPages` updated.
 - Real PWG job: `width=4960 height=7015 bpp=8 bpl=4960 cs=18 comp=0`.
-- Reversed PackBits decode: 7015 rows, 88 unique, 20774-byte file fully consumed.
+- Reversed PackBits decode: 7015 rows, file fully consumed.
+- Single exe: the service without `--worker` extracts
+  `capt_pwg_worker_<hash>.exe`, hash matches `capt_pwg_worker.exe`.
+- Service on 20631: test page “CANON 20631 SERVICE TEST” printed.
 
 ---
 
@@ -376,15 +483,48 @@ cmake -S . -B build -G "Visual Studio 18 2026" -A x64
 cmake --build build --config Release
 ```
 
-Requirements: MSVC C++23, CMake ≥ 3.21. `third_party/libcapt` is BSD-2.
-Our code is MIT.
+Requirements: MSVC C++23, CMake ≥ 3.21. `third_party/libcapt` — BSD-2.
+Our code — MIT.
+
+Outputs:
+
+- `capt_ipp_server.exe` — one self-contained exe (worker inside);
+- `capt_pwg_worker.exe` — external worker for development;
+- `printpbm_usb.exe`, `getstatus_usb.exe`, `pwgdecode.exe`,
+  `rawstatus.exe`, `rawseq.exe`, `worker_logger.exe` — diagnostics.
+
+Server build:
+
+1. `capt_pwg_worker` is built first.
+2. `capt_pwg_worker_embed.exe` is copied to the build directory.
+3. `capt_ipp_server.rc` is generated with `101 RCDATA "<path>"`.
+4. `capt_ipp_server` is compiled and linked with `ws2_32`.
 
 ---
 
 ## 11. Limitations and security
 
 - CAPT v1, 600 dpi, A4/Letter, 1-bit, simplex.
-- No scanning or rich toner status.
-- TheLane installer/service are closed-source and not included.
-- Everything is unsigned; verify SHA-256; Authenticode signing recommended.
-- IPP listens on loopback only.
+- No scanning or advanced toner status.
+- `image/pwg-raster` only; XPS/PDF are not accepted directly.
+- One printer per server instance.
+- TheLane installer/service are closed source and not included.
+- Everything is unsigned; verify SHA-256; Authenticode signing is recommended.
+- IPP listens on loopback only (`127.0.0.1`).
+- The service runs as LocalSystem; do not weaken the ACL on
+  `C:\ProgramData\CanonCAPTIPP`.
+
+---
+
+## 12. TheLane: historical notes
+
+- Service name: `CanonCAPTDriver`.
+- Binary: `C:\Program Files\CanonCAPTDriver\bin\capt_queue_service.exe`.
+- Port: `http://127.0.0.1:18631/ipp/print`.
+- Queue: `Canon LBP-810`.
+- Its worker supports only the LBP-810 and mishandles partial jobs/copies.
+- Our install scripts disable the service but keep its files.
+- Installer/service patches (`patch-installer-0.0.59.ps1`,
+  `patch-service-name.ps1`) are kept for history.
+
+TheLane is not needed for a normal `v0.2.0` install.

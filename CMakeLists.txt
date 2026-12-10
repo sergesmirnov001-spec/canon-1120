@@ -16,6 +16,24 @@ add_executable(capt_pwg_worker src/capt_pwg_worker.cpp)
 target_include_directories(capt_pwg_worker PRIVATE src "${LIBCAPT_DIR}")
 target_link_libraries(capt_pwg_worker PRIVATE libcapt setupapi)
 
+# Embed the worker into the IPP server so the release is one self-contained exe.
+set(WORKER_EMBED "${CMAKE_CURRENT_BINARY_DIR}/capt_pwg_worker_embed.exe")
+add_custom_command(
+    OUTPUT "${WORKER_EMBED}"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:capt_pwg_worker>" "${WORKER_EMBED}"
+    DEPENDS capt_pwg_worker
+    VERBATIM)
+add_custom_target(capt_worker_embed DEPENDS "${WORKER_EMBED}")
+add_dependencies(capt_worker_embed capt_pwg_worker)
+
+set(WORKER_RC "${CMAKE_CURRENT_BINARY_DIR}/capt_ipp_server.rc")
+file(WRITE "${WORKER_RC}" "101 RCDATA \"${WORKER_EMBED}\"\n")
+set_source_files_properties("${WORKER_RC}" PROPERTIES OBJECT_DEPENDS "${WORKER_EMBED}")
+
+add_executable(capt_ipp_server src/capt_ipp_server.cpp "${WORKER_RC}")
+target_link_libraries(capt_ipp_server PRIVATE ws2_32)
+add_dependencies(capt_ipp_server capt_worker_embed)
+
 add_executable(printpbm_usb src/printpbm_usb.cpp)
 target_include_directories(printpbm_usb PRIVATE src "${LIBCAPT_DIR}")
 target_link_libraries(printpbm_usb PRIVATE libcapt)

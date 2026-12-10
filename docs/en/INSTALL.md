@@ -1,607 +1,468 @@
 # Canon LBP-810/1120 on Windows 11 x64 — complete installation guide
 
-Document revision: 2026-12-10. Repository: `sergesmirnov001-spec/canon-810-1120` (private).
-Tested on: Canon LASER SHOT LBP-1120, Windows 11 x64 (10.0.22631), USB `VID_04A9&PID_262B`.
+Document revision: 2026-12-10.
+Repository: `sergesmirnov001-spec/canon-810-1120` (private).
+Tested on: Canon LASER SHOT LBP-1120, Windows 11 x64 (10.0.22631),
+USB `VID_04A9&PID_262B`.
 
 ---
 
 ## 1. What this is
 
-This is a **user-mode print bridge**, not a conventional INF driver:
+This is a **user-mode print bridge**, not an INF driver and not kernel-mode
+code. Printing goes through our own local IPP service:
 
 ```
-Application
+Application (WordCraft, Word, Notepad, ...)
   -> Windows Print Spooler
   -> Microsoft IPP Class Driver
-  -> IPP endpoint 127.0.0.1:18631 (TheLane service)
-  -> capt_pwg_worker.exe (our code)
-  -> libcapt: SCoA + CAPT v1
+  -> IPP  http://127.0.0.1:20631/ipp/print
+  -> capt_ipp_server.exe        (service CanonCAPTIPP)
+  -> embedded worker            (PWG Raster -> 1-bit -> SCoA -> CAPT v1)
   -> usbprint.sys
-  -> Canon LBP-810/1120
+  -> Canon LBP-810/1120 (USB)
 ```
 
 Components:
 
-- **TheLane Canon CAPT Driver 0.0.59** — third-party closed-source service that
-  creates the IPP port/queue and receives jobs from Windows. Not included here.
-- **Our `capt_pwg_worker.exe`** — replaces the closed LBP-810-only worker:
-  - decodes PWG Raster from Microsoft IPP Class Driver;
-  - converts 8-bit `sgray_8` to 1-bit;
-  - compresses with SCoA via `libcapt`;
-  - sends CAPT v1 over USBPRINT.
-- **Scripts** — install, recovery, combined queue name, startup task.
+| Component | Location | Role |
+|---|---|---|
+| `capt_ipp_server.exe` | `C:\Program Files\CanonCAPTIPP` | IPP server, job queue, Windows service |
+| worker | inside `capt_ipp_server.exe` | Extracted to `C:\ProgramData\CanonCAPTIPP\capt_pwg_worker_<hash>.exe` |
+| `CanonCAPTIPP` | Windows service | Automatic start, LocalSystem, port 20631 |
+| `Canon LBP-810-1120` | Windows queue | `Microsoft IPP Class Driver` |
 
-Why this design: Microsoft is retiring classic v3/v4 printer drivers; the inbox
-`Microsoft IPP Class Driver` requires no driver package or signing. TheLane
-already provides the IPP server and Windows queue; we replace only its
-LBP-810-only worker.
+TheLane (`CanonCAPTDriver`) is **no longer required**. The installer stops and
+disables it but keeps the files, so the old path remains available as a
+fallback.
+
+### Why our own service
+
+TheLane 0.0.59 provides an IPP layer, but its worker supports only the
+LBP-810 and mishandles partial jobs, copies and page ranges. WordCraft and
+other applications ended up with an `Error` state in the spooler.
+
+Our server implements the IPP operations itself, counts pages and copies,
+runs one worker pass per copy and reports a correct `job-state`.
+
+### Single exe
+
+The worker is embedded in `capt_ipp_server.exe` as an `RCDATA` resource. On
+startup the service hashes the resource, extracts it to
+`C:\ProgramData\CanonCAPTIPP\capt_pwg_worker_<hash>.exe` and runs it from
+there. Installing and updating needs one file, `capt_ipp_server.exe`.
+A separate `capt_pwg_worker.exe` is only for development.
 
 ### Status
 
-- LBP-1120: physical printing confirmed.
-- Direct `libcapt` PBM test printed an A4 600 dpi page.
-- Full IPP service path: job `state=9 blocked=0`, `PagesPrinted=1`, page printed.
-- LBP-810: expected to work (CAPT v1), not separately hardware-tested.
-- LBP-2900/3000/3010/3100/6000 (CAPT v2) are **not supported** — different
-  protocol and Hi-SCoA; see `mounaiban/captdriver`.
+- LBP-1120: physical printing confirmed, including the full IPP path.
+- Direct `libcapt` test printed an A4 600 dpi page.
+- IPP queue is created, `PrinterStatus=Normal`, `job-state=completed`,
+  `PagesPrinted=1`.
+- LBP-810 (`PID_260A`): expected to work (CAPT v1), not hardware-tested.
+- CAPT v2 (LBP-2900/3000/3010/3100/6000) is **not supported**.
 
 ---
 
 ## 2. Requirements
 
-### Required
+### Mandatory
 
-- Windows 11 x64, **full** installation (Print Spooler, Microsoft IPP Class
-  Driver, directed IPP discovery provider must be present).
+- Windows 11 x64, full installation (Print Spooler and
+  `Microsoft IPP Class Driver` are required).
 - Administrator rights.
 - Canon LBP-810 or LBP-1120 connected over USB.
-- `USB Printing Support` (`usbprint.sys`) device in Device Manager.
-- `Spooler` service running.
-- TheLane 0.0.59-r4 installer:
-  - file `CanonCAPTDriver-Setup-x64.exe`;
-  - SHA-256 `0555D48F9BF4D94DF575E50EE7D8B4DE0D9AA36EB2F76681F982E68D57CEA51D`.
-- Our `capt_pwg_worker.exe`:
-  - from GitHub Release `v0.1.0`, or
-  - built from source (Visual Studio Build Tools + CMake).
+- `USB Printing Support` (`usbprint.sys`) in Device Manager.
+- Running `Spooler` service.
 
-### Not required
-
-- A signed Canon driver.
-- Disabling driver signature enforcement.
-- Node.js, internet-installed PowerShell modules, or a VC++ redistributable.
-- Internet access on the target after files are downloaded.
-
-### Hardware check
+### Baseline check
 
 ```powershell
-Get-PnpDevice -PresentOnly |
-  Where-Object { $_.InstanceId -like '*VID_04A9*' } |
-  Select-Object Class, FriendlyName, Status, InstanceId
-```
-
-Expected: `USB\VID_04A9&PID_260A` (LBP-810) or
-`USB\VID_04A9&PID_262B` (LBP-1120), `Status = OK`.
-
----
-
-## 3. Pre-install checklist
-
-1. Printer powered on, paper loaded, cover closed.
-2. USB cable connected directly (no VM/USB-over-IP).
-3. Device Manager shows `USB Printing Support`, no warning icon.
-4. `Spooler` is `Running`.
-5. Downloaded:
-   - official TheLane installer;
-   - our worker (release or build);
-   - this repository/scripts.
-6. Installer SHA-256 verified.
-7. **Elevated PowerShell** open.
-
----
-
-## 4. Quick start
-
-```powershell
-# 1. Spooler
-Set-Service Spooler -StartupType Automatic
-Start-Service Spooler
-
-# 2. Patch installer (normal PowerShell)
-cd C:\path\to\canon-810-1120
-.\scripts\patch-installer-0.0.59.ps1 `
-  -InputPath C:\Users\you\Downloads\CanonCAPTDriver-Setup-x64.exe
-
-# 3. Run CanonCAPTDriver-Setup-x64.patched.exe AS ADMINISTRATOR.
-#    Expected: it fails at "Missing provider return code" after creating the queue.
-
-# 4. Elevated PowerShell:
-.\scripts\finish-clean-install.ps1 -WorkerPath .\build\Release\capt_pwg_worker.exe
-
-# 5. Test
-"hello" | Out-Printer -Name 'Canon LBP-810-1120'
-```
-
----
-
-## 5. Detailed installation
-
-### 5.1. Enable the spooler
-
-On clean Windows 11 the spooler is normally enabled. If an image/optimizer
-disabled it:
-
-```powershell
-Set-Service Spooler -StartupType Automatic
-Start-Service Spooler
 Get-Service Spooler
+Get-PrinterDriver -Name 'Microsoft IPP Class Driver'
+Get-PnpDevice -Class USB | Where-Object { $_.InstanceId -like '*VID_04A9&PID_262B*' }
 ```
 
-It must be `Running`. Otherwise the installer fails with:
+Expected:
 
-```
-Windows Spooler not running
-```
+- `Spooler` — `Running`;
+- the `Microsoft IPP Class Driver` is present;
+- `Canon LASER SHOT LBP-1120` — `OK`.
 
-### 5.2. Verify USBPRINT
+If the spooler is disabled:
 
 ```powershell
-Get-PnpDevice -PresentOnly |
-  Where-Object { $_.InstanceId -like '*VID_04A9*' } |
-  Format-List Class, FriendlyName, Status, InstanceId
+Set-Service Spooler -StartupType Automatic
+Start-Service Spooler
 ```
 
-If absent:
+---
 
-- check cable/port;
-- `USB Printing Support` should bind automatically (USB class 07);
-- do not install WinUSB/libusb for this device — `usbprint.sys` is required.
+## 3. Quick install
 
-### 5.3. Download the TheLane installer
+1. Download Release `v0.2.0` or build the project. A single
+   `capt_ipp_server.exe` is enough.
+2. Open **PowerShell as Administrator**.
+3. Run:
+
+   ```powershell
+   Set-ExecutionPolicy -Scope Process Bypass -Force
+   .\scripts\install-ipp-server.ps1 -ServerPath .\capt_ipp_server.exe
+   ```
+
+The script:
+
+1. Stops and disables TheLane `CanonCAPTDriver`.
+2. Removes the old `CanonCAPTIPP` service, if present.
+3. Copies `capt_ipp_server.exe` to `C:\Program Files\CanonCAPTIPP`.
+4. Creates the automatic `CanonCAPTIPP` service.
+5. Waits for `127.0.0.1:20631` to listen.
+6. Sends an IPP `Get-Printer-Attributes` request and verifies that
+   `printer-uuid` is a valid UUID.
+7. Removes old Canon queues and their WSD ports.
+8. Creates the `Canon LBP-810-1120` queue via
+   `Add-Printer -IppURL http://127.0.0.1:20631/ipp/print`.
+9. Sets it as the default printer.
+10. Prints a test page.
+
+Install log: `%TEMP%\CanonCAPTIPP-install.log`.
+
+### If the script is unavailable
+
+Use the manual steps below.
+
+---
+
+## 4. Manual install
+
+### 4.1. Files and service
 
 ```powershell
-$url = 'https://github.com/TheLane/Canon-LBP-810-Windows-10-11-x64-Driver/releases/download/v0.0.59-r4/CanonCAPTDriver-Setup-x64.exe'
-Invoke-WebRequest $url -OutFile "$env:USERPROFILE\Downloads\CanonCAPTDriver-Setup-x64.exe"
-Get-FileHash "$env:USERPROFILE\Downloads\CanonCAPTDriver-Setup-x64.exe" -Algorithm SHA256
+New-Item -ItemType Directory -Force 'C:\Program Files\CanonCAPTIPP'
+New-Item -ItemType Directory -Force 'C:\ProgramData\CanonCAPTIPP'
+Copy-Item .\capt_ipp_server.exe 'C:\Program Files\CanonCAPTIPP\'
+
+New-Service -Name CanonCAPTIPP `
+  -BinaryPathName '"C:\Program Files\CanonCAPTIPP\capt_ipp_server.exe" --service --port 20631 --workdir "C:\ProgramData\CanonCAPTIPP"' `
+  -DisplayName 'Canon CAPT IPP Print Server (LBP-810/1120)' `
+  -Description 'Local IPP bridge for Canon LBP-810/1120 CAPT printers' `
+  -StartupType Automatic
+
+Start-Service CanonCAPTIPP
 ```
 
-Expected hash:
+`--worker` is not needed: the worker is embedded. To override it for
+debugging, add `--worker "C:\path\capt_pwg_worker.exe"`.
 
-```
-0555D48F9BF4D94DF575E50EE7D8B4DE0D9AA36EB2F76681F982E68D57CEA51D
-```
-
-If it differs, this is another version; the patch script will refuse to run.
-
-### 5.4. Patch the installer
-
-Installer 0.0.59 crashes on a clean machine in `AssertNoLegacyTask()`:
-`Schedule.Service.GetFolder("\")` / `GetTask("CanonCAPTDriver-Queue")` returns
-`0x80070002`; .NET Dynamic COM throws `FileNotFoundException`, while the code
-catches only `COMException`. Preflight aborts.
-
-Fix: replace the 5-byte `AssertNoLegacyTask()` call with `nop`.
+### 4.2. Queue
 
 ```powershell
-cd C:\path\to\canon-810-1120
-.\scripts\patch-installer-0.0.59.ps1 `
-  -InputPath C:\Users\you\Downloads\CanonCAPTDriver-Setup-x64.exe
+Add-Printer -IppURL 'http://127.0.0.1:20631/ipp/print'
+```
+
+Windows creates the queue from the IPP `printer-make-and-model` attribute:
+`Canon LBP-810-1120`. The `LBP-810/1120` model string is shown in the queue
+description/comment.
+
+If a queue with that name already exists, Windows may create
+`Canon LBP-810-1120 (copy 1)`. Remove old queues first:
+
+```powershell
+Get-Printer | Where-Object { $_.Name -like 'Canon LBP-810*' } |
+  Remove-Printer -Confirm:$false
+```
+
+### 4.3. Default printer
+
+```powershell
+(New-Object -ComObject WScript.Network).SetDefaultPrinter('Canon LBP-810-1120')
+```
+
+---
+
+## 5. Verification
+
+### 5.1. Service and port
+
+```powershell
+Get-Service CanonCAPTIPP
+Get-CimInstance Win32_Service -Filter "Name='CanonCAPTIPP'" | Select-Object State,PathName
+Get-NetTCPConnection -LocalPort 20631 -State Listen
+```
+
+Expected:
+
+- service `Running`, `StartType=Automatic`;
+- `PathName` contains `--service --port 20631 --workdir ...` and **no**
+  `--worker`;
+- port `20631` listens on `127.0.0.1`.
+
+### 5.2. IPP identity
+
+The simplest check is to rerun `install-ipp-server.ps1`: it verifies
+`printer-uuid` and prints it.
+
+If `printer-uuid` is empty or not a UUID, Windows refuses to create the queue
+with “WSD/IPP printer is not available”. That means an old or incorrect
+`capt_ipp_server.exe` is installed.
+
+### 5.3. Queue and test print
+
+```powershell
+Get-Printer -Name 'Canon LBP-810-1120'
+"hello 810/1120" | Out-Printer -Name 'Canon LBP-810-1120'
+Start-Sleep 20
+Get-PrintJob -PrinterName 'Canon LBP-810-1120'
+```
+
+Success:
+
+- the page comes out;
+- `Get-PrintJob` shows no job (it completed);
+- `Get-Printer` shows `PrinterStatus=Normal`, `JobCount=0`.
+
+### 5.4. Logs
+
+```powershell
+Get-Content 'C:\ProgramData\CanonCAPTIPP\server.log' -Tail 50
+Get-ChildItem 'C:\ProgramData\CanonCAPTIPP' -Filter 'job-*.log' |
+  Sort-Object LastWriteTime -Descending |
+  Select-Object -First 3
+```
+
+`server.log` contains IPP requests, the extracted worker path, its output and
+`CAPT_WORKER_*` lines.
+
+---
+
+## 6. Update
+
+```powershell
+Stop-Service CanonCAPTIPP
+Copy-Item .\capt_ipp_server.exe 'C:\Program Files\CanonCAPTIPP\' -Force
+Start-Service CanonCAPTIPP
+```
+
+The new worker is extracted from the new exe automatically. Old
+`capt_pwg_worker_*.exe` files in `C:\ProgramData\CanonCAPTIPP` can be deleted
+while the service is stopped.
+
+Or rerun `install-ipp-server.ps1`; it recreates the service and queue.
+
+---
+
+## 7. Uninstall
+
+```powershell
+.\scripts\uninstall-ipp-server.ps1
 ```
 
 The script:
 
-- verifies SHA-256;
-- checks bytes at offset `0xBD4` (`28 59 00 00 06`);
-- replaces them with `00 00 00 00 00`;
-- writes `CanonCAPTDriver-Setup-x64.patched.exe`.
+- stops and deletes the `CanonCAPTIPP` service;
+- removes Canon queues and WSD ports;
+- removes `C:\Program Files\CanonCAPTIPP` and `C:\ProgramData\CanonCAPTIPP`.
 
-The original file is not modified.
-
-### 5.5. Run the patched installer
-
-Run **as administrator**:
-
-```
-CanonCAPTDriver-Setup-x64.patched.exe
-```
-
-Confirm installation.
-
-Expected sequence on Windows 11:
-
-1. `Verify embedded package` — OK.
-2. `Windows inbox IPP provider preflight` — OK.
-3. `Register/reuse Microsoft IPP Class Driver` — usually OK.
-4. `Create protected code directories` — OK.
-5. `Extract verified package` — OK.
-6. `Create virtual-account SCM service` — OK.
-7. `Start offline discovery service` — OK.
-8. `Create directed IPP printer` — **FAIL**:
-
-   ```
-   Missing provider return code
-   ```
-
-   This is a Windows 11 `MSFT_Printer.AddByAdaptivePort` bug: the queue is
-   created, but WMI does not return `ReturnValue`.
-
-9. `Guarded rollback` may fail with `Unknown queue may have been created;
-   preserve state`. Service/queue remain.
-
-**Do not run the installer again** over a partial installation.
-
-Check state:
+TheLane is left untouched. To keep the files:
 
 ```powershell
-Get-Service CanonCAPTDriver
-Get-Printer
-Test-Path 'C:\Program Files\CanonCAPTDriver\bin\capt_queue_service.exe'
-Test-Path 'C:\Program Files\CanonCAPTDriver\bin\capt_usb_worker.exe'
+.\scripts\uninstall-ipp-server.ps1 -KeepFiles
 ```
-
-Typical result: service `Stopped` or running with `--cpp-offline-acceptance`,
-queue `Canon LBP-810` exists.
-
-If the installer failed earlier and there is no service/binary, see
-“Installer did not create the service” in Troubleshooting.
-
-### 5.6. Obtain the worker
-
-Option A — release:
-
-```
-https://github.com/sergesmirnov001-spec/canon-810-1120/releases/tag/v0.1.0
-```
-
-Download `capt_pwg_worker.exe`.
-
-Option B — build:
-
-```powershell
-cd C:\path\to\canon-810-1120
-cmake -S . -B build -G "Visual Studio 18 2026" -A x64
-cmake --build build --config Release --target capt_pwg_worker
-```
-
-Output: `build\Release\capt_pwg_worker.exe`.
-
-### 5.7. Finish installation
-
-In elevated PowerShell:
-
-```powershell
-cd C:\path\to\canon-810-1120
-.\scripts\finish-clean-install.ps1 -WorkerPath .\build\Release\capt_pwg_worker.exe
-```
-
-If the release worker is in the current directory:
-
-```powershell
-.\scripts\finish-clean-install.ps1 -WorkerPath .\capt_pwg_worker.exe
-```
-
-What the script does:
-
-1. Stops the service.
-2. Backs up `capt_queue_service.exe.lbp810-orig` (if absent).
-3. If `Canon LBP-810` queue is missing:
-   - temporarily sets service path to `--cpp-offline-acceptance`;
-   - starts it through SCM;
-   - waits for `127.0.0.1:18631`;
-   - creates the queue via `Add-Printer -IppURL`;
-   - stops the service.
-4. Copies our worker to `capt_usb_worker.exe`.
-5. Writes `migration.json` (if missing).
-6. Sets `--cpp-native-acceptance`, `Automatic`, starts the service.
-7. Verifies listener and checks `host.log` for `SCM_FAILED`.
-8. Creates combined queue `Canon LBP-810-1120` and startup task
-   `CanonCAPT-CombinedName` (unless `-SkipCombinedName`).
-
-If the combined queue is not wanted:
-
-```powershell
-.\scripts\finish-clean-install.ps1 -WorkerPath .\build\Release\capt_pwg_worker.exe -SkipCombinedName
-```
-
-The queue remains `Canon LBP-810`.
-
-### 5.8. Combined name and reboot
-
-The TheLane service expects the queue name `Canon LBP-810` at startup. Leaving
-the queue as `Canon LBP-810-1120` causes `CAPT IPP route not verified` on the
-next service start.
-
-`finish-clean-install.ps1` (and `finalize-combined-name.ps1`) register task
-`CanonCAPT-CombinedName`, which at boot:
-
-1. waits for the spooler;
-2. stops the service;
-3. renames `Canon LBP-810-1120` → `Canon LBP-810`;
-4. starts the service;
-5. waits for the listener;
-6. renames `Canon LBP-810` → `Canon LBP-810-1120`;
-7. sets the queue as default.
-
-The task runs as SYSTEM at startup with a 20-second delay. Log:
-
-```
-C:\ProgramData\CanonCAPTDriver\acceptance\startup-swap.log
-```
-
-Check:
-
-```powershell
-Get-ScheduledTask -TaskName 'CanonCAPT-CombinedName'
-```
-
-### 5.9. Test print
-
-```powershell
-"Canon LBP-810/1120 test $(Get-Date -Format o)" |
-  Out-Printer -Name 'Canon LBP-810-1120'
-```
-
-Check:
-
-```powershell
-Get-PrintJob -PrinterName 'Canon LBP-810-1120'
-Get-Printer -Name 'Canon LBP-810-1120'
-```
-
-Without paper, the worker logs `CAPT_WORKER_WAIT media-empty` and waits up to
-5 minutes. Load a sheet.
-
-The spooler may show:
-
-```
-JobStatus : Error, Printing, Retained
-PagesPrinted : 1
-TotalPages : 0
-```
-
-The page still prints; this is a cosmetic IPP/spooler issue. Remove the job:
-
-```powershell
-Get-PrintJob -PrinterName 'Canon LBP-810-1120' | Remove-PrintJob
-```
-
-If it hangs in `Deleting`:
-
-```powershell
-Restart-Service Spooler
-```
-
-### 5.10. Post-reboot check
-
-1. Reboot Windows.
-2. Check:
-
-   ```powershell
-   Get-Service CanonCAPTDriver
-   Get-Printer
-   Get-ScheduledTask -TaskName 'CanonCAPT-CombinedName'
-   ```
-
-3. Print a test page.
-
-If the service did not start, inspect `host.log` and `startup-swap.log`.
-
----
-
-## 6. Manual installation without `finish-clean-install.ps1`
-
-Elevated PowerShell:
-
-```powershell
-$service = 'CanonCAPTDriver'
-$exe = 'C:\Program Files\CanonCAPTDriver\bin\capt_queue_service.exe'
-$worker = 'C:\Program Files\CanonCAPTDriver\bin\capt_usb_worker.exe'
-
-# 0. Backup
-Copy-Item $exe "$exe.lbp810-orig" -ErrorAction SilentlyContinue
-
-# 1. If the queue is missing — offline mode
-Stop-Service $service -Force
-$cim = Get-CimInstance Win32_Service -Filter "Name='$service'"
-Invoke-CimMethod -InputObject $cim -MethodName Change -Arguments @{
-  PathName = '"' + $exe + '" --cpp-offline-acceptance'
-}
-Start-Service $service
-Start-Sleep 4
-Add-Printer -IppURL 'http://127.0.0.1:18631/ipp/print'
-Stop-Service $service -Force
-
-# 2. Worker
-Copy-Item 'C:\path\to\capt_pwg_worker.exe' $worker -Force
-
-# 3. Native
-$cim = Get-CimInstance Win32_Service -Filter "Name='$service'"
-Invoke-CimMethod -InputObject $cim -MethodName Change -Arguments @{
-  PathName = '"' + $exe + '" --cpp-native-acceptance'
-}
-Set-Service $service -StartupType Automatic
-Start-Service $service
-```
-
-Check:
-
-```powershell
-Get-NetTCPConnection -LocalPort 18631 -State Listen
-Get-Service CanonCAPTDriver
-```
-
----
-
-## 7. Diagnostics
-
-### 7.1. Log locations
-
-| What | Path |
-|---|---|
-| Installer | `C:\ProgramData\CanonCAPTSetup-<guid>\setup.log` |
-| Service startup | `C:\ProgramData\CanonCAPTDriver\acceptance\run-<pid>-<id>\host.log` |
-| Queue/jobs | `C:\ProgramData\CanonCAPTDriver\acceptance\native-queue-v2\*.journal` |
-| Startup task | `C:\ProgramData\CanonCAPTDriver\acceptance\startup-swap.log` |
-
-Successful `host.log`:
-
-```
-SCM_CPP_PHYSICAL_CANDIDATE
-SCM_RUNNING_CPP; listener=127.0.0.1:18631; pid=...
-CPP_QUEUE_FINAL id=... state=9 blocked=0
-```
-
-`state=9 blocked=0` — completed. `state=8 blocked=1` — problem (paper, jam,
-print error).
-
-### 7.2. IPP check
-
-A `Get-Printer-Attributes` request to `127.0.0.1:18631` (see
-`docs/en/REFERENCE.md`) should return `printer-name`, `image/pwg-raster`,
-`pwg-raster-document-type-supported = black_1, sgray_8`.
-
-### 7.3. CAPT/USB check
-
-```powershell
-# direct status (do not run while printing)
-.\build\Release\getstatus_usb.exe `
-  '\\?\USB#VID_04A9&PID_262B#015A03qO#{28d78fad-5a12-11d1-ae5b-0000f803a8c2}'
-```
-
-Expected: `CAPT_EXT_STATUS received`, `ready=1`, `paper=0x80` with paper.
-`engine=0x200` — `NO_PRINT_PAPER`.
 
 ---
 
 ## 8. Troubleshooting
 
-| Error | Cause | Fix |
-|---|---|---|
-| `Windows Spooler not running` | Spooler disabled | `Set-Service Spooler -StartupType Automatic; Start-Service Spooler` |
-| `FileNotFoundException` in `AssertNoLegacyTask` | Installer bug | Apply `patch-installer-0.0.59.ps1` |
-| `Missing provider return code` | Windows 11 `AddByAdaptivePort` bug | Continue with `finish-clean-install.ps1` |
-| `CAPT IPP route not verified` | Queue is not `Canon LBP-810` at service start | Do not rename manually; use startup task / restore 810 |
-| `Offline IPP endpoint did not start` | Service was run as a plain process | Offline mode only via SCM (script does this) |
-| `The specified port does not exist` | `Add-Printer` without a port | Use `Add-Printer -IppURL` or offline service first |
-| Job `Error, Printing, Retained`, `PagesPrinted=1` | Spooler did not get TotalPages | Remove job; `Restart-Service Spooler` |
-| `NO_PRINT_PAPER` / long wait | No paper | Load paper; worker resumes |
-| `LBP810 not found` in old worker | TheLane worker looks for PID 260A | Replace with our `capt_pwg_worker.exe` |
-| `unexpected LBP-810 info; no reserve` | TheLane worker does not support 1120 | Use our libcapt worker |
-| Service does not start after reboot | Startup task did not run | Check task, `startup-swap.log`, run task manually |
-| `Access denied` in `Add-Printer`/`Add-PrinterPort` | Administrator required | Elevate PowerShell |
+### 8.1. `Add-Printer` fails with a WSD/IPP error
 
-### Installer did not create the service
+The message:
 
-If `capt_queue_service.exe`/service is missing, `finish-clean-install.ps1` cannot
-finish. Check `setup.log`. Likely causes:
+> The printer driver is not installed because the WSD or IPP printer is not
+> available. Verify that the URL or UUID of the printer is correct and that
+> the print service is available on the target device.
 
-- trimmed Windows without IPP components;
-- installer failed at `Register/reuse Microsoft IPP Class Driver`;
-- previous partial installation.
+Causes and fixes:
 
-Actions:
+1. **Service is not running** — `Get-Service CanonCAPTIPP`, `Start-Service`.
+2. **Port is not listening** — `Get-NetTCPConnection -LocalPort 20631`.
+3. **Empty `printer-uuid`** — an old exe is installed. Rebuild/download
+   `v0.2.0`, where initialization also runs in service mode.
+4. **Stale URL/port** — remove the old queue and WSD port:
+   ```powershell
+   Get-Printer | Where-Object { $_.Name -like 'Canon LBP-810*' } | Remove-Printer -Confirm:$false
+   Get-PrinterPort | Where-Object { $_.Name -like 'WSD-*' } | Remove-PrinterPort
+   Restart-Service Spooler
+   ```
+5. **Port 20631 is busy** — see 8.4.
 
-1. Reboot.
-2. Ensure the spooler is running.
-3. Run the patched installer again.
-4. If it still fails before service creation, collect `setup.log`; you may need
-   to register `Microsoft IPP Class Driver` manually
-   (`Add-PrinterDriver -Name "Microsoft IPP Class Driver"`) or use full Windows.
-
-### Service runs but jobs do not arrive
+### 8.2. Queue exists but jobs do not move
 
 ```powershell
-Get-NetTCPConnection -LocalPort 18631 -State Listen
-Get-Printer
-Get-PrintJob
-Get-Content (Get-ChildItem 'C:\ProgramData\CanonCAPTDriver\acceptance\run-*\host.log' |
-  Sort-Object LastWriteTime -Descending | Select-Object -First 1).FullName
+Get-PrintJob -PrinterName 'Canon LBP-810-1120'
+Get-Content 'C:\ProgramData\CanonCAPTIPP\server.log' -Tail 80
 ```
 
-If there is no new `.journal` in `native-queue-v2`, the job did not reach the
-service (port/queue/name). If the journal exists but is `uncertain`, the worker
-or printer failed.
+Look for:
 
----
+- `IPP op=2` or `op=6` — the job reached the server;
+- `worker copy 1/1` — the worker started;
+- `NATIVE_STREAM_COMPLETED pages=1` — the page was sent;
+- `CAPT_WORKER_WAIT media-empty` — no paper;
+- `MIS_PRINT` — a printer error/jam.
 
-## 9. Update
+### 8.3. Job stays in `Printing`
 
-1. Build/download a new `capt_pwg_worker.exe`.
-2. Elevated:
+This is normal while the worker waits for paper or the printer is busy.
+Check the tray and indicators. After loading paper the worker continues by
+itself; do not resend the job.
 
-   ```powershell
-   .\scripts\install-worker.ps1 -WorkerPath .\capt_pwg_worker.exe
-   ```
-
-3. Print a test page.
-4. Do not touch the queue/startup task.
-
----
-
-## 10. Uninstall
+If it hangs without `media-empty`:
 
 ```powershell
-# elevated
-Unregister-ScheduledTask -TaskName 'CanonCAPT-CombinedName' -Confirm:$false
-Stop-Service CanonCAPTDriver -Force
-Get-Printer | Where-Object { $_.Name -like '*LBP-810*' } |
-  ForEach-Object { Remove-Printer -Name $_.Name -Confirm:$false }
-sc.exe delete CanonCAPTDriver
-Remove-Item 'C:\Program Files\CanonCAPTDriver' -Recurse -Force
-Remove-Item 'C:\ProgramData\CanonCAPTDriver' -Recurse -Force
+Restart-Service CanonCAPTIPP
 Restart-Service Spooler
 ```
 
-`Microsoft IPP Class Driver` is inbox and is not removed.
+### 8.4. Port 20631 is busy
+
+```powershell
+Get-NetTCPConnection -LocalPort 20631 -State Listen |
+  Select-Object LocalAddress,LocalPort,OwningProcess
+Get-Process -Id <OwningProcess>
+```
+
+If it is not `capt_ipp_server`, free the port or move the service:
+
+```powershell
+sc.exe config CanonCAPTIPP binPath= '"C:\Program Files\CanonCAPTIPP\capt_ipp_server.exe" --service --port 20632 --workdir "C:\ProgramData\CanonCAPTIPP"'
+Restart-Service CanonCAPTIPP
+```
+
+After changing the port, remove the old queue/port and create a queue for the
+new URL.
+
+### 8.5. `PrinterStatus=Error`
+
+1. `Get-PrintJob` — remove the stuck job.
+2. `Restart-Service Spooler`.
+3. Check the event log:
+
+   ```powershell
+   Get-WinEvent -LogName 'Microsoft-Windows-PrintService/Admin' -MaxEvents 20
+   ```
+
+4. Check the printer: no paper, jam, `MIS_PRINT`.
+5. Power-cycle the printer, then `Restart-Service CanonCAPTIPP`.
+
+### 8.6. Printer outputs a black page
+
+The server requests only `sgray_8` (8-bit). If a black page still appears,
+make sure `v0.2.0` is installed and remove the old queue: it may have been
+created when the server advertised `black_1`.
+
+### 8.7. Need TheLane back
+
+```powershell
+Stop-Service CanonCAPTIPP
+Set-Service CanonCAPTDriver -StartupType Automatic
+Start-Service CanonCAPTDriver
+```
+
+Then create the TheLane queue (`Canon LBP-810`) with its installer. Both
+services can run, but they cannot print to the same USB printer at the same
+time: stop our service before using TheLane.
 
 ---
 
-## 11. Security
+## 9. Manual diagnostics
 
-- TheLane installer and our worker are **unsigned**.
-- SmartScreen may warn; verify SHA-256.
-- No classic driver is installed, so driver signing is not needed.
-- For distribution, sign `capt_pwg_worker.exe` and scripts with Authenticode.
-- The IPP service listens on `127.0.0.1` only; do not expose port 18631.
-- Do not disable UAC/driver signature checks to install.
+### CAPT status
+
+```powershell
+.\build\Release\getstatus_usb.exe
+.\build\Release\rawstatus.exe
+```
+
+### Direct PBM print
+
+```powershell
+.\build\Release\printpbm_usb.exe .\test.pbm
+```
+
+### Console server
+
+For debugging, run the server in console mode on a separate port:
+
+```powershell
+.\build\Release\capt_ipp_server.exe --console --port 18632 `
+  --workdir "$env:TEMP\CanonCAPTIPP-test"
+```
+
+Create a test queue:
+
+```powershell
+Add-Printer -IppURL 'http://127.0.0.1:18632/ipp/print'
+```
+
+Remove the test queue and stop the console server afterwards.
 
 ---
 
-## 12. Limitations
+## 10. How a job is processed
 
-- CAPT v1 only: LBP-810/1120 (and likely 800/1210/3200).
+1. An application prints to `Canon LBP-810-1120`.
+2. The spooler and `Microsoft IPP Class Driver` produce PWG Raster
+   (`image/pwg-raster`, 8-bit sGray).
+3. `capt_ipp_server.exe` accepts `Print-Job` or `Create-Job` +
+   `Send-Document`, stores `job-N.pwg` and runs the worker.
+4. The worker decodes PWG, converts it to 1-bit, builds SCoA, encodes CAPT v1
+   and sends it over USBPRINT.
+5. The server waits for each copy, updates `job-state` and
+   `job-impressions-completed`.
+6. On `media-empty` the worker waits; the job stays `printing`. After paper
+   is loaded, printing continues.
+
+Supported IPP operations:
+
+- `Print-Job` (0x0002);
+- `Validate-Job` (0x0004);
+- `Create-Job` (0x0005);
+- `Send-Document` (0x0006);
+- `Cancel-Job` (0x0008);
+- `Get-Job-Attributes` (0x0009);
+- `Get-Jobs` (0x000A);
+- `Get-Printer-Attributes` (0x000B).
+
+---
+
+## 11. Limitations and security
+
+- CAPT v1: LBP-810/1120; likely 800/1210/3200, untested.
 - A4/Letter, 600 dpi, 1-bit, simplex.
-- No scanning or rich toner UI (basic job states only).
-- No automatic updates.
-- Depends on the closed-source TheLane IPP layer.
-- Combined name `Canon LBP-810-1120` requires the startup task; Windows printer
-  names cannot contain `/`, so a hyphen is used.
+- `image/pwg-raster` only; XPS/PDF are not accepted directly.
+- One printer per server instance.
+- Binaries are unsigned. Authenticode signing and SHA-256 verification are
+  required for distribution.
+- The service runs as LocalSystem and listens on `127.0.0.1` only. Do not
+  expose the port to the network.
+- `C:\ProgramData\CanonCAPTIPP` is writable by SYSTEM and Administrators; do
+  not weaken its ACL.
+- Not affiliated with Canon. Use at your own risk.
 
 ---
 
-## 13. Repository files
+## 12. Appendix: the legacy TheLane path
 
-| File | Purpose |
-|---|---|
-| `src/capt_pwg_worker.cpp` | Main worker |
-| `src/UsbPrintStreambuf.hpp` | USBPRINT transport |
-| `src/printpbm_usb.cpp` | Direct PBM test |
-| `src/getstatus_usb.cpp` | CAPT status |
-| `src/pwgdecode.cpp` | PWG → PBM |
-| `src/rawstatus.cpp`, `src/rawseq.cpp` | Low-level probes |
-| `scripts/patch-installer-0.0.59.ps1` | Installer patch |
-| `scripts/finish-clean-install.ps1` | Finish clean install |
-| `scripts/finalize-combined-name.ps1` | Combined name + startup task |
-| `scripts/recover-queue.ps1` | Queue recovery |
-| `scripts/restore-and-test.ps1` | Restore 810 + test + rename |
-| `scripts/patch-service-name.ps1` | Service queue-name patch |
-| `docs/en/REFERENCE.md` | Protocol, PWG, CAPT internals |
+The old scripts (`patch-installer-0.0.59.ps1`, `finish-clean-install.ps1`,
+`recover-queue.ps1`, `restore-and-test.ps1`) are kept for history and
+recovery. They are not needed for a clean `v0.2.0` install.
 
----
+If you use TheLane:
 
-## 14. Links
+- its service is `CanonCAPTDriver`;
+- its queue is usually `Canon LBP-810`;
+- the TheLane worker supports only the LBP-810 and mishandles partial jobs;
+- our install script disables it automatically.
 
-- Repository: `https://github.com/sergesmirnov001-spec/canon-810-1120`
-- Worker release: `https://github.com/sergesmirnov001-spec/canon-810-1120/releases/tag/v0.1.0`
-- TheLane installer: `https://github.com/TheLane/Canon-LBP-810-Windows-10-11-x64-Driver`
-- libcapt: `https://github.com/darkvision77/libcapt`
-- mounaiban/captdriver (CAPT v2): `https://github.com/mounaiban/captdriver`
+For a clean install of our path, TheLane must be stopped and disabled; its
+files can stay.
