@@ -1,5 +1,9 @@
 # Third-party notices
 
+## This project
+
+GPL-3.0-or-later. The full license text is in [`LICENSE`](LICENSE).
+
 ## libcapt
 
 Copyright (c) 2025, Andrey Antufyev.

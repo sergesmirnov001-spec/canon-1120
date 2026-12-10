@@ -538,7 +538,7 @@ cmake --build build --config Release
 ```
 
 Requirements: MSVC C++23, CMake ≥ 3.21. `third_party/libcapt` — BSD-2.
-Our code — MIT.
+Our code — GPL-3.0-or-later.
 
 Outputs:
 

@@ -183,5 +183,6 @@ libcapt and documentation.
   specification; GitHub: [github.com/istopwg](https://github.com/istopwg).
 - **Microsoft** — `Microsoft IPP Class Driver`, `usbprint.sys`, Windows SDK.
 
-Licenses: this project is MIT (`LICENSE`); `libcapt` is BSD-2-Clause
-(`third_party/libcapt/LICENSE`). See [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
+This project is licensed under **GPL-3.0-or-later** (`LICENSE`);
+`libcapt` is BSD-2-Clause (`third_party/libcapt/LICENSE`). See
+[`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
