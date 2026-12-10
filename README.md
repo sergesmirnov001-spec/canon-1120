@@ -1,106 +1,107 @@
 # Canon-1120 — Windows 11 x64
 
-Локальный IPP-мост для **Canon-1120** (CAPT v1). Без TheLane, без
-собственного INF-драйвера и без kernel-mode кода.
+Local IPP bridge for **Canon-1120** (CAPT v1). No TheLane, no custom INF
+driver, no kernel-mode code.
 
 ```
 Application
   -> Windows Print Spooler
   -> Microsoft IPP Class Driver
   -> http://127.0.0.1:20631/ipp/print
-  -> capt_ipp_server.exe (служба CanonCAPTIPP)
+  -> capt_ipp_server.exe (CanonCAPTIPP service)
   -> CAPT v1 -> usbprint.sys
   -> Canon-1120 (USB)
 ```
 
-## Как это работает (простыми словами)
+## How it works (in simple words)
 
-**Наша программа — не драйвер.** Драйвер в этой схеме уже есть — встроенный в
-Windows `Microsoft IPP Class Driver`. Наша программа изображает IPP-принтер,
-с которым этот драйвер общается по localhost.
+**This program is not a driver.** The driver is already built into Windows:
+`Microsoft IPP Class Driver`. Our program acts as the IPP printer that this
+driver talks to over localhost.
 
-### Аналогия
+### Analogy
 
-- **`Microsoft IPP Class Driver`** — переводчик внутри Windows. Он превращает
-  документ в PWG Raster («картинки» страниц) и думает, что отправляет их
-  сетевому принтеру.
-- **`capt_ipp_server.exe`** — «принтер» на другом конце провода. Принимает
-  PWG, складывает задания в очередь и отвечает драйверу на языке IPP.
-- **`capt_pwg_worker.exe`** — второй переводчик. Переводит PWG в **CAPT v1** —
-  родной язык Canon-1120.
-- **`usbprint.sys`** — курьер USB. Это драйвер Microsoft, который передаёт
-  готовые байты в принтер.
+- **`Microsoft IPP Class Driver`** — the translator inside Windows. It turns a
+  document into PWG Raster ("page pictures") and thinks it is sending them to
+  a network printer.
+- **`capt_ipp_server.exe`** — the "printer" at the other end. It accepts PWG,
+  queues jobs and answers the driver in IPP.
+- **`capt_pwg_worker.exe`** — the second translator. It converts PWG into
+  **CAPT v1**, the native language of Canon-1120.
+- **`usbprint.sys`** — the USB courier. This is a Microsoft driver that sends
+  the finished bytes to the printer.
 
-### Что происходит при печати
+### What happens when you print
 
-1. Приложение отправляет документ в очередь `Canon-1120`.
-2. Спулер Windows и `Microsoft IPP Class Driver` рисуют страницы в PWG Raster.
-3. WSD/IPP-порт отправляет HTTP-запрос на `127.0.0.1:20631`.
-4. `capt_ipp_server.exe` принимает задание, сохраняет PWG и ставит его в очередь.
-5. `capt_pwg_worker.exe` декодирует PWG → 1-bit → SCoA → CAPT v1.
-6. `usbprint.sys` передаёт CAPT-команды по USB в Canon-1120.
-7. Сервер сообщает Windows `job-state=completed`, когда страница реально ушла.
+1. An application sends a document to the `Canon-1120` queue.
+2. The Windows spooler and `Microsoft IPP Class Driver` render pages as PWG Raster.
+3. The WSD/IPP port sends an HTTP request to `127.0.0.1:20631`.
+4. `capt_ipp_server.exe` accepts the job, stores the PWG and queues it.
+5. `capt_pwg_worker.exe` decodes PWG → 1-bit → SCoA → CAPT v1.
+6. `usbprint.sys` sends CAPT commands over USB to Canon-1120.
+7. The server reports `job-state=completed` to Windows after the page is sent.
 
-### Кто за что отвечает
+### Who does what
 
-| Компонент | Это драйвер? | Кто делает |
+| Component | Is it a driver? | Made by |
 |---|---|---|
-| `Microsoft IPP Class Driver` | Да, printer driver | Microsoft, встроен в Windows |
-| WSD/IPP Port Monitor | Да, port monitor | Microsoft, встроен в Windows |
-| `usbprint.sys` | Да, kernel driver | Microsoft, встроен в Windows |
-| `capt_ipp_server.exe` | Нет, user-mode служба | Мы |
-| `capt_pwg_worker.exe` | Нет, user-mode worker | Мы |
-| `libcapt` | Нет, библиотека | libcapt |
+| `Microsoft IPP Class Driver` | Yes, printer driver | Microsoft, built into Windows |
+| WSD/IPP Port Monitor | Yes, port monitor | Microsoft, built into Windows |
+| `usbprint.sys` | Yes, kernel driver | Microsoft, built into Windows |
+| `capt_ipp_server.exe` | No, user-mode service | This project |
+| `capt_pwg_worker.exe` | No, user-mode worker | This project |
+| `libcapt` | No, library | libcapt |
 
-### Почему не нужна подпись драйвера
+### Why no driver signature is needed
 
-Мы не устанавливаем kernel-драйвер и не подменяем Canon-драйвер. Очередь
-использует **встроенный драйвер Microsoft**, а наша программа — обычное
-пользовательское приложение. Поэтому здесь не нужна WHQL/аттестация драйвера.
-Нужна только обычная **Authenticode-подпись приложения**, если хочется убрать
-«Неизвестный издатель» в UAC.
+We do not install a kernel driver and do not replace the Canon driver. The
+queue uses the **Microsoft inbox driver**, while our program is a regular
+user-mode application. WHQL/driver attestation is not required here. Only a
+normal **Authenticode signature** is needed if you want to remove
+"Unknown publisher" from UAC.
 
-### Почему тестовая страница перечисляет PDFRenderFilter.dll и MSIPP-manifest
+### Why the test page lists PDFRenderFilter.dll and MSIPP-manifest
 
-Это файлы **Microsoft IPP Class Driver**, а не нашей программы. Windows
-показывает их в стандартной тестовой странице как список файлов драйвера.
-`PDFRenderFilter.dll`, `MSIPP-manifest.ini`, `MSIPP-pipelineconfig.xml`,
-`MSIPP.xml` подписаны Microsoft и лежат в `DriverStore`. Наш exe в этот список
-не входит, потому что он не драйвер.
+These are files of the **Microsoft IPP Class Driver**, not files of this
+project. Windows prints them on the standard test page as a list of driver
+files. `PDFRenderFilter.dll`, `MSIPP-manifest.ini`,
+`MSIPP-pipelineconfig.xml` and `MSIPP.xml` are signed by Microsoft and live in
+`DriverStore`. Our exe is not in that list because it is not a driver.
 
-## Возможности
+## Features
 
 - IPP 1.1/2.0: `Print-Job`, `Validate-Job`, `Create-Job` +
   `Send-Document`, `Get-Job-Attributes`, `Get-Jobs`, `Cancel-Job`.
-- Очередь заданий: один USB-принтер — одно задание.
-- Копии, диапазоны страниц (`page-ranges`) и multi-document jobs.
-- Durable-журнал: состояние задания переживает перезапуск службы;
-  недопечатанное задание не перепечатывается вслепую.
-- CAPT-статус в `printer-state` / `printer-state-reasons`:
+- Job queue: one USB printer, one job at a time.
+- Copies, page ranges (`page-ranges`) and multi-document jobs.
+- Durable journal: job state survives a service restart; an interrupted job is
+  not blindly reprinted.
+- CAPT status in `printer-state` / `printer-state-reasons`:
   `media-empty`, `media-jam`, `door-open`, `offline`.
-- `--fit` — вписывание страницы в printable area Canon-1120.
-- Диагностика: `--status`, `--version`, worker `--dry-run`,
-  `--job-timeout`, ротация `server.log`, очистка старых job/worker.
+- `--fit` fits a page into the Canon-1120 printable area.
+- Diagnostics: `--status`, `--version`, worker `--dry-run`,
+  `--job-timeout`, `server.log` rotation and old job/worker cleanup.
 
-## Установка
+## Install
 
-Один файл `capt_ipp_server.exe`: внутри worker, установщик и удалятор.
+One file, `capt_ipp_server.exe`: it contains the worker, installer and
+uninstaller.
 
 ```powershell
 .\capt_ipp_server.exe --install
 ```
 
-exe сам запросит UAC, создаст службу `CanonCAPTIPP`, очередь
-**`Canon-1120`**, назначит её принтером по умолчанию и напечатает тест.
+The exe asks for UAC, creates the `CanonCAPTIPP` service, creates the
+**`Canon-1120`** queue, sets it as the default printer and prints a test page.
 
-Опции установки:
+Install options:
 
 ```powershell
-.\capt_ipp_server.exe --install --fit          # вписать в printable area
-.\capt_ipp_server.exe --install --no-test-page # без тестовой страницы
+.\capt_ipp_server.exe --install --fit          # fit into the printable area
+.\capt_ipp_server.exe --install --no-test-page # no test page
 ```
 
-## Проверка
+## Verify
 
 ```powershell
 Get-Service CanonCAPTIPP
@@ -108,7 +109,7 @@ Get-Printer -Name 'Canon-1120'
 "hello 1120" | Out-Printer -Name 'Canon-1120'
 ```
 
-Диагностика:
+Diagnostics:
 
 ```powershell
 & 'C:\Program Files\CanonCAPTIPP\capt_ipp_server.exe' --status
@@ -116,7 +117,7 @@ Get-Printer -Name 'Canon-1120'
 Get-Content 'C:\ProgramData\CanonCAPTIPP\server.log' -Tail 50
 ```
 
-Состояния заданий:
+Job states:
 
 ```powershell
 Get-ChildItem 'C:\ProgramData\CanonCAPTIPP\jobs' -Filter '*.state' |
@@ -124,10 +125,9 @@ Get-ChildItem 'C:\ProgramData\CanonCAPTIPP\jobs' -Filter '*.state' |
   Select-Object -First 5
 ```
 
-`state=3` — в очереди, `4` — печатается, `7` — отменено, `8` — ошибка,
-`9` — завершено.
+`state=3` queued, `4` printing, `7` canceled, `8` failed, `9` completed.
 
-## Обновление
+## Update
 
 ```powershell
 Stop-Service CanonCAPTIPP
@@ -135,27 +135,24 @@ Copy-Item .\capt_ipp_server.exe 'C:\Program Files\CanonCAPTIPP\' -Force
 Start-Service CanonCAPTIPP
 ```
 
-Или просто запустите новый `.\capt_ipp_server.exe --install`.
+Or run the new `.\capt_ipp_server.exe --install`.
 
-## Удаление
+## Uninstall
 
 ```powershell
 .\capt_ipp_server.exe --uninstall
 ```
 
-## Документация
+## Documentation
 
-| Документ | Язык |
+| Document | Purpose |
 |---|---|
-| [`docs/ru/INSTALL.md`](docs/ru/INSTALL.md) | Русский — установка, проверка, обновление, ошибки |
-| [`docs/ru/REFERENCE.md`](docs/ru/REFERENCE.md) | Русский — IPP-сервер, worker, CAPT v1, PWG |
-| [`docs/en/INSTALL.md`](docs/en/INSTALL.md) | English — installation and troubleshooting |
-| [`docs/en/REFERENCE.md`](docs/en/REFERENCE.md) | English — IPP server, worker, CAPT v1, PWG |
-| [`docs/CLEAN-INSTALL.md`](docs/CLEAN-INSTALL.md) | Русский — краткая шпаргалка |
+| [`docs/en/INSTALL.md`](docs/en/INSTALL.md) | Installation, verification, update, troubleshooting |
+| [`docs/en/REFERENCE.md`](docs/en/REFERENCE.md) | IPP server, worker, CAPT v1, PWG |
 
-## Сборка
+## Build
 
-Нужны Windows x64, Visual Studio 2022/2026 Build Tools (MSVC, C++23) и
+Requires Windows x64, Visual Studio 2022/2026 Build Tools (MSVC, C++23) and
 CMake ≥ 3.21.
 
 ```powershell
@@ -163,55 +160,28 @@ cmake -S . -B build -G "Visual Studio 18 2026" -A x64
 cmake --build build --config Release
 ```
 
-Выход: `build\Release\capt_ipp_server.exe` (worker встроен).
+Output: `build\Release\capt_ipp_server.exe` (worker embedded).
 
-Исходники: `canon-1120-v0.5.1-source.zip` в Release — весь код, CMake,
-libcapt и документация.
+Source: `canon-1120-v0.5.1-source.zip` in the Release — all code, CMake,
+libcapt and documentation.
 
-## Ограничения
+## Limitations
 
-- Только Canon-1120 (`USB\VID_04A9&PID_262B`).
+- Canon-1120 only (`USB\VID_04A9&PID_262B`).
 - CAPT v1, A4/Letter, 600 dpi, 1-bit, simplex.
-- Только `image/pwg-raster`; XPS/PDF напрямую не принимаются.
-- Один принтер на экземпляр сервера.
-- Бинарники не подписаны; проверяйте SHA-256.
-- Проект не связан с Canon. Используйте на свой риск.
+- `image/pwg-raster` only; XPS/PDF are not accepted directly.
+- One printer per server instance.
+- Binaries are unsigned; verify SHA-256.
+- Not affiliated with Canon. Use at your own risk.
 
----
-
-## English (short)
-
-Local IPP bridge for **Canon-1120** on Windows 11 x64. No TheLane, no
-custom INF driver, no kernel-mode code.
-
-Windows' inbox **Microsoft IPP Class Driver** is the actual printer driver. It
-renders pages to PWG Raster and sends IPP to `127.0.0.1:20631`; our service acts
-as the IPP printer, and the embedded worker translates PWG to CAPT v1 over
-USBPRINT (`usbprint.sys`). The program is a user-mode print service, not a
-driver.
-
-```powershell
-.\capt_ipp_server.exe --install
-.\capt_ipp_server.exe --uninstall
-Get-Printer -Name 'Canon-1120'
-```
-
-Full documentation: [`docs/en/INSTALL.md`](docs/en/INSTALL.md),
-[`docs/en/REFERENCE.md`](docs/en/REFERENCE.md).
-
-Our code is MIT; libcapt is BSD-2-Clause. Not affiliated with Canon.
-
----
-
-## Благодарности / Acknowledgments
+## Acknowledgments
 
 - **Andrey Antufyev ([@darkvision77](https://github.com/darkvision77))** —
-  [libcapt](https://github.com/darkvision77/libcapt), CAPT v1 и SCoA
+  [libcapt](https://github.com/darkvision77/libcapt), CAPT v1 and SCoA
   (BSD-2-Clause).
-- **ISTO Printer Working Group (PWG)** — спецификация
-  [PWG Raster](https://www.pwg.org/);
-  GitHub: [github.com/istopwg](https://github.com/istopwg).
+- **ISTO Printer Working Group (PWG)** — [PWG Raster](https://www.pwg.org/)
+  specification; GitHub: [github.com/istopwg](https://github.com/istopwg).
 - **Microsoft** — `Microsoft IPP Class Driver`, `usbprint.sys`, Windows SDK.
 
-Лицензии: наш код — MIT (`LICENSE`), `libcapt` — BSD-2-Clause
+Licenses: this project is MIT (`LICENSE`); `libcapt` is BSD-2-Clause
 (`third_party/libcapt/LICENSE`).

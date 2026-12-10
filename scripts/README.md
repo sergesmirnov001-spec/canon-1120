@@ -1,24 +1,25 @@
-# Скрипты
+# Scripts
 
-Все скрипты рассчитаны на **elevated PowerShell**.
+All scripts require **elevated PowerShell**.
 
 ## v0.5.1
 
-| Скрипт | Назначение |
+| Script | Purpose |
 |---|---|
-| `install-ipp-server.ps1` | Установить `capt_ipp_server.exe` как службу `CanonCAPTIPP`, создать очередь `Canon-1120`, проверить `printer-uuid`, напечатать тест. Опции: `-Port`, `-FitPages`, `-NoTestPage`, `-WorkerPath`. |
-| `uninstall-ipp-server.ps1` | Удалить службу, очередь, WSD-порт и файлы. |
+| `install-ipp-server.ps1` | Installs `capt_ipp_server.exe` as the `CanonCAPTIPP` service, creates the `Canon-1120` queue, verifies `printer-uuid` and prints a test page. Options: `-Port`, `-FitPages`, `-NoTestPage`, `-WorkerPath`. |
+| `uninstall-ipp-server.ps1` | Removes the service, Canon IPP queues, WSD ports and files. |
+| `remove-legacy-service.ps1` | Removes the old `CanonCAPTDriver` service and its leftovers. |
 
-Обычная установка — одним exe:
+Normal installation uses one exe:
 
 ```powershell
 .\capt_ipp_server.exe --install
 ```
 
-Скрипт нужен для автоматизации или отдельной установки:
+The scripts are for automation or standalone installation:
 
 ```powershell
-# Build (worker встраивается в сервер):
+# Build (the worker is embedded into the server):
 cmake -S . -B build -G "Visual Studio 18 2026" -A x64
 cmake --build build --config Release
 
@@ -26,8 +27,8 @@ cmake --build build --config Release
 .\scripts\install-ipp-server.ps1 -ServerPath .\build\Release\capt_ipp_server.exe
 ```
 
-Скрипт не требует `-WorkerPath`: worker уже внутри `capt_ipp_server.exe`.
-Для разработки можно передать внешний worker:
+`-WorkerPath` is not required: the worker is already inside
+`capt_ipp_server.exe`. For development you can pass an external worker:
 
 ```powershell
 .\scripts\install-ipp-server.ps1 `
@@ -35,13 +36,13 @@ cmake --build build --config Release
   -WorkerPath .\build\Release\capt_pwg_worker.exe
 ```
 
-Вписывание в printable area и установка без теста:
+Install with printable-area fitting and without a test page:
 
 ```powershell
 .\scripts\install-ipp-server.ps1 -FitPages -NoTestPage
 ```
 
-Удаление:
+Uninstall:
 
 ```powershell
 .\scripts\uninstall-ipp-server.ps1
