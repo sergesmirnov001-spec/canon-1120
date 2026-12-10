@@ -184,4 +184,4 @@ libcapt and documentation.
 - **Microsoft** — `Microsoft IPP Class Driver`, `usbprint.sys`, Windows SDK.
 
 Licenses: this project is MIT (`LICENSE`); `libcapt` is BSD-2-Clause
-(`third_party/libcapt/LICENSE`).
+(`third_party/libcapt/LICENSE`). See [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
