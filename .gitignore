@@ -1,0 +1,13 @@
+build/
+out/
+*.user
+*.suo
+*.pdb
+*.ilk
+*.obj
+*.exe
+*.dll
+*.lib
+*.exp
+.vs/
+third_party/libcapt/libcapt/Config.hpp
