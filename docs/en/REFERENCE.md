@@ -59,10 +59,15 @@ Flags:
 
 - `--service` — run through SCM (`StartServiceCtrlDispatcher`);
 - `--console` — run as a normal process;
+- `--install` — install the service and queue (self-elevates through UAC);
+- `--uninstall` — remove the service, queue and files;
 - `--port <n>` — port (default 20631);
 - `--worker <path>` — external worker instead of the embedded one;
 - `--workdir <path>` — directory for `job-N.pwg`, logs and the extracted worker;
 - `--printer-name <name>` — IPP `printer-name`.
+
+Internal `--install-elevated` / `--uninstall-elevated` flags are used for the
+administrator relaunch.
 
 ---
 
@@ -384,6 +389,11 @@ into the server as an `RCDATA` resource (id 101). At startup the server:
 The hash in the filename avoids a conflict with a running worker during an
 update.
 
+Resources 102 and 103 contain the install and uninstall PowerShell scripts.
+`--install` extracts the script to `%TEMP%\CanonCAPTIPP`, relaunches itself
+elevated if needed and runs the script with the current exe as `-ServerPath`.
+`--uninstall` does the same with the uninstall script.
+
 ---
 
 ## 7. Worker
@@ -497,7 +507,8 @@ Server build:
 
 1. `capt_pwg_worker` is built first.
 2. `capt_pwg_worker_embed.exe` is copied to the build directory.
-3. `capt_ipp_server.rc` is generated with `101 RCDATA "<path>"`.
+3. `capt_ipp_server.rc` is generated with resources `101` (worker),
+   `102` (install script) and `103` (uninstall script).
 4. `capt_ipp_server` is compiled and linked with `ws2_32`.
 
 ---

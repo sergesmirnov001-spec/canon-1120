@@ -50,8 +50,19 @@ runs one worker pass per copy and reports a correct `job-state`.
 The worker is embedded in `capt_ipp_server.exe` as an `RCDATA` resource. On
 startup the service hashes the resource, extracts it to
 `C:\ProgramData\CanonCAPTIPP\capt_pwg_worker_<hash>.exe` and runs it from
-there. Installing and updating needs one file, `capt_ipp_server.exe`.
-A separate `capt_pwg_worker.exe` is only for development.
+there.
+
+The install and uninstall scripts are embedded too. One file,
+`capt_ipp_server.exe`, can:
+
+```powershell
+.\capt_ipp_server.exe --install
+.\capt_ipp_server.exe --uninstall
+```
+
+`--install` self-elevates through UAC, runs the embedded script, creates the
+service and queue and prints a test page. A separate `capt_pwg_worker.exe` is
+only for development (`--worker`).
 
 ### Status
 
@@ -100,34 +111,43 @@ Start-Service Spooler
 
 ## 3. Quick install
 
-1. Download Release `v0.2.0` or build the project. A single
-   `capt_ipp_server.exe` is enough.
-2. Open **PowerShell as Administrator**.
-3. Run:
+1. Download Release `v0.3.0` or build the project. A single
+   `capt_ipp_server.exe` is enough: the worker and install/uninstall scripts
+   are embedded.
+2. Run it as Administrator:
 
    ```powershell
-   Set-ExecutionPolicy -Scope Process Bypass -Force
-   .\scripts\install-ipp-server.ps1 -ServerPath .\capt_ipp_server.exe
+   .\capt_ipp_server.exe --install
    ```
 
-The script:
+3. The exe self-elevates through UAC (if needed) and:
 
-1. Stops and disables TheLane `CanonCAPTDriver`.
-2. Removes the old `CanonCAPTIPP` service, if present.
-3. Copies `capt_ipp_server.exe` to `C:\Program Files\CanonCAPTIPP`.
-4. Creates the automatic `CanonCAPTIPP` service.
-5. Waits for `127.0.0.1:20631` to listen.
-6. Sends an IPP `Get-Printer-Attributes` request and verifies that
-   `printer-uuid` is a valid UUID.
-7. Removes old Canon queues and their WSD ports.
-8. Creates the `Canon LBP-810-1120` queue via
-   `Add-Printer -IppURL http://127.0.0.1:20631/ipp/print`.
-9. Sets it as the default printer.
-10. Prints a test page.
+   1. Stops and disables TheLane `CanonCAPTDriver`.
+   2. Removes the old `CanonCAPTIPP` service, if present.
+   3. Copies itself to `C:\Program Files\CanonCAPTIPP`.
+   4. Creates the automatic `CanonCAPTIPP` service.
+   5. Waits for `127.0.0.1:20631` to listen.
+   6. Sends an IPP `Get-Printer-Attributes` request and verifies that
+      `printer-uuid` is a valid UUID.
+   7. Removes old Canon queues and their WSD ports.
+   8. Creates the `Canon LBP-810-1120` queue via
+      `Add-Printer -IppURL http://127.0.0.1:20631/ipp/print`.
+   9. Sets it as the default printer.
+   10. Prints a test page.
 
 Install log: `%TEMP%\CanonCAPTIPP-install.log`.
 
-### If the script is unavailable
+Uninstall with the same file:
+
+```powershell
+.\capt_ipp_server.exe --uninstall
+```
+
+The `scripts/install-ipp-server.ps1` and
+`scripts/uninstall-ipp-server.ps1` scripts remain for automation and
+diagnostics; a normal install does not need them.
+
+### If the exe mode is unavailable
 
 Use the manual steps below.
 
@@ -247,23 +267,24 @@ The new worker is extracted from the new exe automatically. Old
 `capt_pwg_worker_*.exe` files in `C:\ProgramData\CanonCAPTIPP` can be deleted
 while the service is stopped.
 
-Or rerun `install-ipp-server.ps1`; it recreates the service and queue.
+Or just run the new `.\capt_ipp_server.exe --install`; it updates the service
+and queue.
 
 ---
 
 ## 7. Uninstall
 
 ```powershell
-.\scripts\uninstall-ipp-server.ps1
+.\capt_ipp_server.exe --uninstall
 ```
 
-The script:
+The embedded script:
 
 - stops and deletes the `CanonCAPTIPP` service;
 - removes Canon queues and WSD ports;
 - removes `C:\Program Files\CanonCAPTIPP` and `C:\ProgramData\CanonCAPTIPP`.
 
-TheLane is left untouched. To keep the files:
+TheLane is left untouched. To keep the files, use the PowerShell script:
 
 ```powershell
 .\scripts\uninstall-ipp-server.ps1 -KeepFiles

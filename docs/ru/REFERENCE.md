@@ -59,10 +59,15 @@ capt_ipp_server.exe --console  --port 20631 --workdir <temp>
 
 - `--service` — запуск через SCM (`StartServiceCtrlDispatcher`);
 - `--console` — обычный процесс;
+- `--install` — установить службу и очередь (сам поднимает UAC);
+- `--uninstall` — удалить службу, очередь и файлы;
 - `--port <n>` — порт (по умолчанию 20631);
 - `--worker <path>` — внешний worker вместо встроенного;
 - `--workdir <path>` — каталог для `job-N.pwg`, логов и извлечённого worker;
 - `--printer-name <name>` — IPP `printer-name`.
+
+Внутренние флаги `--install-elevated` / `--uninstall-elevated` используются
+для повторного запуска с правами администратора.
 
 ---
 
@@ -383,6 +388,11 @@ Windows создаёт очередь из `printer-make-and-model`; поэто�
 
 Хеш в имени исключает конфликт с запущенным worker при обновлении.
 
+Ресурсы 102 и 103 — встроенные скрипты установки и удаления. `--install`
+извлекает скрипт в `%TEMP%\CanonCAPTIPP`, при необходимости перезапускает
+exe с правами администратора и запускает скрипт с текущим exe в
+`-ServerPath`. `--uninstall` делает то же для удаления.
+
 ---
 
 ## 7. Worker
@@ -495,7 +505,8 @@ cmake --build build --config Release
 
 1. `capt_pwg_worker` собирается первым.
 2. `capt_pwg_worker_embed.exe` копируется в build-каталог.
-3. Генерируется `capt_ipp_server.rc` с `101 RCDATA "<path>"`.
+3. Генерируется `capt_ipp_server.rc` с ресурсами `101` (worker),
+   `102` (install script) и `103` (uninstall script).
 4. `capt_ipp_server` компилируется и линкуется с `ws2_32`.
 
 ---

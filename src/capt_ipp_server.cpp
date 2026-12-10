@@ -15,6 +15,7 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
+#include <shellapi.h>
 
 #include <algorithm>
 #include <atomic>
@@ -857,10 +858,11 @@ static std::wstring moduleDir() {
     return fs::path(path).parent_path().wstring();
 }
 
-// The worker is embedded into the server as RCDATA (resource id 101). It is
-// extracted next to the spool files on first use, so a single exe is enough.
-static std::wstring ensureEmbeddedWorker(const fs::path& dir) {
-    HRSRC res = FindResourceW(nullptr, MAKEINTRESOURCEW(101), MAKEINTRESOURCEW(10)); // RT_RCDATA
+// Resources embedded into the exe: 101 = worker, 102 = install script,
+// 103 = uninstall script. Extracted under a content-hashed name.
+static std::wstring extractEmbedded(int id, const fs::path& dir,
+    const std::wstring& prefix, const std::wstring& extension) {
+    HRSRC res = FindResourceW(nullptr, MAKEINTRESOURCEW(id), MAKEINTRESOURCEW(10)); // RT_RCDATA
     if (!res) return {};
     DWORD size = SizeofResource(nullptr, res);
     HGLOBAL handle = LoadResource(nullptr, res);
@@ -874,8 +876,8 @@ static std::wstring ensureEmbeddedWorker(const fs::path& dir) {
         hash ^= bytes[i];
         hash *= 16777619u;
     }
-    wchar_t name[64]{};
-    swprintf_s(name, L"capt_pwg_worker_%08x.exe", hash);
+    wchar_t name[128]{};
+    swprintf_s(name, L"%s_%08x.%s", prefix.c_str(), hash, extension.c_str());
     fs::path target = dir / name;
     std::error_code ec;
     if (fs::exists(target, ec) && fs::file_size(target, ec) == size) {
@@ -899,19 +901,120 @@ static std::wstring ensureEmbeddedWorker(const fs::path& dir) {
     return target.wstring();
 }
 
+static std::wstring ensureEmbeddedWorker(const fs::path& dir) {
+    return extractEmbedded(101, dir, L"capt_pwg_worker", L"exe");
+}
+
+static bool isElevated() {
+    BOOL admin = FALSE;
+    PSID group = nullptr;
+    SID_IDENTIFIER_AUTHORITY authority = SECURITY_NT_AUTHORITY;
+    if (AllocateAndInitializeSid(&authority, 2,
+            SECURITY_BUILTIN_DOMAIN_RID, DOMAIN_ALIAS_RID_ADMINS,
+            0, 0, 0, 0, 0, 0, &group)) {
+        CheckTokenMembership(nullptr, group, &admin);
+        FreeSid(group);
+    }
+    return admin != FALSE;
+}
+
+static DWORD runAndWait(const std::wstring& command, DWORD* exitCode) {
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION pi{};
+    std::vector<wchar_t> buf(command.begin(), command.end());
+    buf.push_back(L'\0');
+    if (!CreateProcessW(nullptr, buf.data(), nullptr, nullptr, FALSE, 0,
+            nullptr, nullptr, &si, &pi)) {
+        return GetLastError();
+    }
+    WaitForSingleObject(pi.hProcess, INFINITE);
+    DWORD code = 1;
+    GetExitCodeProcess(pi.hProcess, &code);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    if (exitCode) *exitCode = code;
+    return 0;
+}
+
+static DWORD relaunchElevated(const std::wstring& exe, const std::wstring& args, DWORD* exitCode) {
+    SHELLEXECUTEINFOW sei{};
+    sei.cbSize = sizeof(sei);
+    sei.fMask = SEE_MASK_NOCLOSEPROCESS;
+    sei.lpVerb = L"runas";
+    sei.lpFile = exe.c_str();
+    sei.lpParameters = args.c_str();
+    sei.nShow = SW_SHOWNORMAL;
+    if (!ShellExecuteExW(&sei)) return GetLastError();
+    if (sei.hProcess) {
+        WaitForSingleObject(sei.hProcess, INFINITE);
+        DWORD code = 1;
+        GetExitCodeProcess(sei.hProcess, &code);
+        CloseHandle(sei.hProcess);
+        if (exitCode) *exitCode = code;
+    }
+    return 0;
+}
+
+static int runInstaller(bool uninstall) {
+    wchar_t self[MAX_PATH]{};
+    GetModuleFileNameW(nullptr, self, MAX_PATH);
+
+    if (!isElevated()) {
+        std::wstring args = uninstall ? L"--uninstall-elevated" : L"--install-elevated";
+        DWORD code = 1;
+        DWORD err = relaunchElevated(self, args, &code);
+        if (err) {
+            std::fprintf(stderr, "Elevation failed (%lu). Run this exe as administrator.\n", err);
+            return 1;
+        }
+        return static_cast<int>(code);
+    }
+
+    wchar_t temp[MAX_PATH]{};
+    GetTempPathW(MAX_PATH, temp);
+    fs::path dir = fs::path(temp) / L"CanonCAPTIPP";
+    std::wstring script = uninstall
+        ? extractEmbedded(103, dir, L"uninstall-ipp-server", L"ps1")
+        : extractEmbedded(102, dir, L"install-ipp-server", L"ps1");
+    if (script.empty()) {
+        std::fprintf(stderr, "Embedded install script not found.\n");
+        return 1;
+    }
+
+    std::wstring command = L"powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"" + script + L"\"";
+    if (!uninstall) {
+        command += L" -ServerPath \"" + std::wstring(self) + L"\"";
+    }
+    DWORD code = 1;
+    DWORD err = runAndWait(command, &code);
+    if (err) {
+        std::fprintf(stderr, "Failed to start PowerShell (%lu).\n", err);
+        return 1;
+    }
+    return static_cast<int>(code);
+}
+
 int wmain(int argc, wchar_t** argv) {
     bool service = false;
+    bool install = false;
+    bool uninstall = false;
     std::string workerOverride;
     std::string workOverride;
     for (int i = 1; i < argc; ++i) {
         std::wstring a = argv[i];
         if (a == L"--service") service = true;
         else if (a == L"--console") service = false;
+        else if (a == L"--install" || a == L"--install-elevated") install = true;
+        else if (a == L"--uninstall" || a == L"--uninstall-elevated") uninstall = true;
         else if (a == L"--port" && i + 1 < argc) g_port = static_cast<uint16_t>(_wtoi(argv[++i]));
         else if (a == L"--worker" && i + 1 < argc) workerOverride = narrow(argv[++i]);
         else if (a == L"--workdir" && i + 1 < argc) workOverride = narrow(argv[++i]);
         else if (a == L"--printer-name" && i + 1 < argc) g_printerName = narrow(argv[++i]);
     }
+
+    if (install) return runInstaller(false);
+    if (uninstall) return runInstaller(true);
 
     std::wstring dir = moduleDir();
     if (!workOverride.empty()) {

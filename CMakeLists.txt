@@ -27,11 +27,16 @@ add_custom_target(capt_worker_embed DEPENDS "${WORKER_EMBED}")
 add_dependencies(capt_worker_embed capt_pwg_worker)
 
 set(WORKER_RC "${CMAKE_CURRENT_BINARY_DIR}/capt_ipp_server.rc")
-file(WRITE "${WORKER_RC}" "101 RCDATA \"${WORKER_EMBED}\"\n")
-set_source_files_properties("${WORKER_RC}" PROPERTIES OBJECT_DEPENDS "${WORKER_EMBED}")
+set(INSTALL_PS1 "${CMAKE_CURRENT_SOURCE_DIR}/scripts/install-ipp-server.ps1")
+set(UNINSTALL_PS1 "${CMAKE_CURRENT_SOURCE_DIR}/scripts/uninstall-ipp-server.ps1")
+file(WRITE "${WORKER_RC}"
+    "101 RCDATA \"${WORKER_EMBED}\"\n"
+    "102 RCDATA \"${INSTALL_PS1}\"\n"
+    "103 RCDATA \"${UNINSTALL_PS1}\"\n")
+set_source_files_properties("${WORKER_RC}" PROPERTIES OBJECT_DEPENDS "${WORKER_EMBED};${INSTALL_PS1};${UNINSTALL_PS1}")
 
 add_executable(capt_ipp_server src/capt_ipp_server.cpp "${WORKER_RC}")
-target_link_libraries(capt_ipp_server PRIVATE ws2_32)
+target_link_libraries(capt_ipp_server PRIVATE ws2_32 shell32 advapi32)
 add_dependencies(capt_ipp_server capt_worker_embed)
 
 add_executable(printpbm_usb src/printpbm_usb.cpp)

@@ -147,9 +147,19 @@ if ($existing) {
 
 Write-Step 'Installing binaries'
 New-Item -ItemType Directory -Force -Path $installDir, $workDir | Out-Null
-Copy-Item $ServerPath (Join-Path $installDir 'capt_ipp_server.exe') -Force
+$destServer = Join-Path $installDir 'capt_ipp_server.exe'
+$srcFull = [IO.Path]::GetFullPath($ServerPath)
+$dstFull = [IO.Path]::GetFullPath($destServer)
+if ($srcFull -ne $dstFull) {
+    Copy-Item $ServerPath $destServer -Force
+} else {
+    Write-Host 'Source is already the installed server; copy skipped'
+}
 if ($useExternalWorker) {
-    Copy-Item $WorkerPath (Join-Path $installDir 'capt_pwg_worker.exe') -Force
+    $destWorker = Join-Path $installDir 'capt_pwg_worker.exe'
+    if ([IO.Path]::GetFullPath($WorkerPath) -ne [IO.Path]::GetFullPath($destWorker)) {
+        Copy-Item $WorkerPath $destWorker -Force
+    }
 }
 
 Write-Step 'Registering and starting the service'

@@ -49,8 +49,18 @@ worker на каждую копию и возвращает корректный
 Worker встроен в `capt_ipp_server.exe` как ресурс `RCDATA`. При старте
 служба считает хеш ресурса, извлекает его в
 `C:\ProgramData\CanonCAPTIPP\capt_pwg_worker_<hash>.exe` и запускает оттуда.
-Для установки и обновления достаточно одного файла `capt_ipp_server.exe`.
-Отдельный `capt_pwg_worker.exe` нужен только для разработки.
+
+В exe также встроены скрипты установки и удаления. Поэтому один файл
+`capt_ipp_server.exe` умеет:
+
+```powershell
+.\capt_ipp_server.exe --install
+.\capt_ipp_server.exe --uninstall
+```
+
+`--install` поднимает UAC, запускает встроенный скрипт, создаёт службу и
+очередь, печатает тест. Отдельный `capt_pwg_worker.exe` нужен только для
+разработки (через `--worker`).
 
 ### Статус
 
@@ -99,34 +109,43 @@ Start-Service Spooler
 
 ## 3. Быстрая установка
 
-1. Скачайте Release `v0.2.0` или соберите проект. Для установки достаточно
-   одного файла `capt_ipp_server.exe`.
-2. Откройте **PowerShell от администратора**.
-3. Запустите:
+1. Скачайте Release `v0.3.0` или соберите проект. Для установки достаточно
+   одного файла `capt_ipp_server.exe`: worker и скрипты установки/удаления
+   уже внутри.
+2. Запустите его от имени администратора:
 
    ```powershell
-   Set-ExecutionPolicy -Scope Process Bypass -Force
-   .\scripts\install-ipp-server.ps1 -ServerPath .\capt_ipp_server.exe
+   .\capt_ipp_server.exe --install
    ```
 
-Скрипт выполняет:
+3. exe сам запросит UAC (если нужно) и выполнит:
 
-1. Останавливает и отключает TheLane `CanonCAPTDriver`.
-2. Удаляет старую службу `CanonCAPTIPP`, если она есть.
-3. Копирует `capt_ipp_server.exe` в `C:\Program Files\CanonCAPTIPP`.
-4. Создаёт службу `CanonCAPTIPP` с автозапуском.
-5. Ждёт открытия порта `127.0.0.1:20631`.
-6. Делает IPP-запрос `Get-Printer-Attributes` и проверяет, что
-   `printer-uuid` — валидный UUID.
-7. Удаляет старые Canon-очереди и их WSD-порты.
-8. Создаёт очередь `Canon LBP-810-1120` через
-   `Add-Printer -IppURL http://127.0.0.1:20631/ipp/print`.
-9. Назначает её принтером по умолчанию.
-10. Печатает тестовую страницу.
+   1. Остановит и отключит TheLane `CanonCAPTDriver`.
+   2. Удалит старую службу `CanonCAPTIPP`, если она есть.
+   3. Скопирует себя в `C:\Program Files\CanonCAPTIPP`.
+   4. Создаст службу `CanonCAPTIPP` с автозапуском.
+   5. Дождётся открытия порта `127.0.0.1:20631`.
+   6. Сделает IPP-запрос `Get-Printer-Attributes` и проверит, что
+      `printer-uuid` — валидный UUID.
+   7. Удалит старые Canon-очереди и их WSD-порты.
+   8. Создаст очередь `Canon LBP-810-1120` через
+      `Add-Printer -IppURL http://127.0.0.1:20631/ipp/print`.
+   9. Назначит её принтером по умолчанию.
+   10. Напечатает тестовую страницу.
 
 Лог установки: `%TEMP%\CanonCAPTIPP-install.log`.
 
-### Если скрипт недоступен
+Удаление — тем же файлом:
+
+```powershell
+.\capt_ipp_server.exe --uninstall
+```
+
+Скрипты `scripts/install-ipp-server.ps1` и
+`scripts/uninstall-ipp-server.ps1` оставлены для автоматизации и
+диагностики; для обычной установки они не нужны.
+
+### Если exe-режим недоступен
 
 Можно установить вручную — см. следующий раздел.
 
@@ -251,24 +270,24 @@ Start-Service CanonCAPTIPP
 `capt_pwg_worker_*.exe` в `C:\ProgramData\CanonCAPTIPP` можно удалить, когда
 служба остановлена.
 
-Или повторно запустите `install-ipp-server.ps1` — он пересоздаст службу и
-очередь.
+Или просто запустите новый `.\capt_ipp_server.exe --install`: он обновит
+службу и очередь.
 
 ---
 
 ## 7. Удаление
 
 ```powershell
-.\scripts\uninstall-ipp-server.ps1
+.\capt_ipp_server.exe --uninstall
 ```
 
-Скрипт:
+Встроенный скрипт:
 
 - останавливает и удаляет службу `CanonCAPTIPP`;
 - удаляет Canon-очереди и WSD-порты;
 - удаляет `C:\Program Files\CanonCAPTIPP` и `C:\ProgramData\CanonCAPTIPP`.
 
-TheLane не трогает. Чтобы сохранить файлы:
+TheLane не трогает. Чтобы сохранить файлы, используйте PowerShell-скрипт:
 
 ```powershell
 .\scripts\uninstall-ipp-server.ps1 -KeepFiles
